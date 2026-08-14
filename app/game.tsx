@@ -146,21 +146,31 @@ function waveMix(wave: number): EnemyKind[] {
   });
 }
 
+function wavesForSector(sector: number) {
+  return 3 + Math.min(4, Math.floor(sector / 2));
+}
+
+function randomCourseSeed() {
+  return Math.random().toString(36).slice(2, 8).toUpperCase();
+}
+
 const defaultConfig: Config = { seed: "EMBER-17", biome: "meadow", route: "winding", difficulty: "standard" };
 
 export default function Game() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const stateRef = useRef({ towers: [] as Tower[], enemies: [] as Enemy[], shots: [] as Shot[], path: makePath(defaultConfig), credits: 260, lives: 20, wave: 0, spawning: [] as EnemyKind[], spawnTimer: 0, running: false, paused: false, speed: 1, time: 0, nextId: 1 });
+  const stateRef = useRef({ towers: [] as Tower[], enemies: [] as Enemy[], shots: [] as Shot[], path: makePath(defaultConfig), credits: 260, lives: 20, wave: 0, sector: 0, targetWaves: wavesForSector(0), campaignSeed: defaultConfig.seed, spawning: [] as EnemyKind[], spawnTimer: 0, running: false, paused: false, speed: 1, time: 0, nextId: 1 });
   const [config, setConfig] = useState(defaultConfig);
   const [started, setStarted] = useState(false);
   const [selected, setSelected] = useState<TowerKind>("kinetic");
   const [wave, setWave] = useState(0);
+  const [sector, setSector] = useState(0);
   const [credits, setCredits] = useState(260);
   const [lives, setLives] = useState(20);
   const [paused, setPaused] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [toast, setToast] = useState("Select a tower, then tap open ground");
   const [gameOver, setGameOver] = useState(false);
+  const [sectorComplete, setSectorComplete] = useState(false);
   const [best, setBest] = useState(0);
 
   useEffect(() => {
@@ -170,24 +180,38 @@ export default function Game() {
 
   const sync = useCallback(() => {
     const s = stateRef.current;
-    setWave(s.wave); setCredits(Math.floor(s.credits)); setLives(s.lives); setPaused(s.paused); setSpeed(s.speed);
+    setWave(s.wave); setSector(s.sector); setCredits(Math.floor(s.credits)); setLives(s.lives); setPaused(s.paused); setSpeed(s.speed);
   }, []);
 
-  const reset = useCallback((newConfig = config) => {
-    stateRef.current = { towers: [], enemies: [], shots: [], path: makePath(newConfig), credits: newConfig.difficulty === "relaxed" ? 330 : newConfig.difficulty === "brutal" ? 215 : 260, lives: newConfig.difficulty === "relaxed" ? 25 : newConfig.difficulty === "brutal" ? 14 : 20, wave: 0, spawning: [], spawnTimer: 0, running: false, paused: false, speed: 1, time: 0, nextId: 1 };
-    setGameOver(false); setStarted(true); setToast("Build your opening defence, then deploy wave 1"); sync();
+  const buildSector = useCallback((newConfig: Config, campaignSeed: string, nextSector: number) => {
+    const sectorConfig = { ...newConfig, seed: `${campaignSeed}-${nextSector + 1}` };
+    stateRef.current = { towers: [], enemies: [], shots: [], path: makePath(sectorConfig), credits: newConfig.difficulty === "relaxed" ? 330 : newConfig.difficulty === "brutal" ? 215 : 260, lives: newConfig.difficulty === "relaxed" ? 25 : newConfig.difficulty === "brutal" ? 14 : 20, wave: 0, sector: nextSector, targetWaves: wavesForSector(nextSector), campaignSeed, spawning: [], spawnTimer: 0, running: false, paused: false, speed: 1, time: 0, nextId: 1 };
+    setGameOver(false); setSectorComplete(false); setStarted(true); setToast(`Sector ${nextSector + 1} · survive ${wavesForSector(nextSector)} waves`); sync();
   }, [config, sync]);
+
+  const startCampaign = useCallback((newConfig = config) => buildSector(newConfig, newConfig.seed, 0), [buildSector, config]);
+
+  const advanceSector = useCallback(() => {
+    const s = stateRef.current;
+    buildSector(config, s.campaignSeed, s.sector + 1);
+  }, [buildSector, config]);
+
+  const startNewCourse = useCallback(() => {
+    const newConfig = { ...config, seed: randomCourseSeed() };
+    setConfig(newConfig);
+    buildSector(newConfig, newConfig.seed, 0);
+  }, [buildSector, config]);
 
   const startWave = useCallback(() => {
     const s = stateRef.current;
-    if (s.running || s.paused || gameOver) return;
+    if (s.running || s.paused || gameOver || sectorComplete) return;
     s.wave += 1;
-    s.spawning = waveMix(s.wave);
+    s.spawning = waveMix(s.wave + s.sector * 2);
     s.spawnTimer = 0;
     s.running = true;
     setToast(s.wave % 5 === 0 ? "Armoured assault incoming" : `Wave ${s.wave} deployed`);
     sync();
-  }, [gameOver, sync]);
+  }, [gameOver, sectorComplete, sync]);
 
   const togglePause = () => { stateRef.current.paused = !stateRef.current.paused; sync(); };
   const cycleSpeed = () => { stateRef.current.speed = stateRef.current.speed === 1 ? 2 : stateRef.current.speed === 2 ? 3 : 1; sync(); };
@@ -249,9 +273,9 @@ export default function Game() {
     const tick = (now: number) => {
       const realDt = Math.min(.04, (now-last)/1000); last=now;
       const s=stateRef.current; const dt=realDt*s.speed;
-      if (started && !s.paused && !gameOver) {
+      if (started && !s.paused && !gameOver && !sectorComplete) {
         s.time += dt;
-        if (s.spawning.length) { s.spawnTimer-=dt; if(s.spawnTimer<=0){ const kind=s.spawning.shift()!; const diff=config.difficulty==="relaxed"?.82:config.difficulty==="brutal"?1.25:1; const hp=ENEMIES[kind].baseHp*(1+Math.pow(s.wave,1.12)*.16)*diff; s.enemies.push({id:s.nextId++,kind,hp,maxHp:hp,speed:ENEMIES[kind].speed,progress:0,slowUntil:0,burnUntil:0,burnTick:0});s.spawnTimer=Math.max(.2,.82-s.wave*.018); } }
+        if (s.spawning.length) { s.spawnTimer-=dt; if(s.spawnTimer<=0){ const kind=s.spawning.shift()!; const diff=config.difficulty==="relaxed"?.82:config.difficulty==="brutal"?1.25:1; const campaignScale=1+s.sector*.18; const hp=ENEMIES[kind].baseHp*(1+Math.pow(s.wave+s.sector,1.12)*.16)*diff*campaignScale; s.enemies.push({id:s.nextId++,kind,hp,maxHp:hp,speed:ENEMIES[kind].speed*(1+Math.min(.22,s.sector*.015)),progress:0,slowUntil:0,burnUntil:0,burnTick:0});s.spawnTimer=Math.max(.2,.82-(s.wave+s.sector)*.018); } }
         for(const enemy of s.enemies){
           const slow=enemy.slowUntil>s.time?.5:1; enemy.progress += dt*enemy.speed*slow/(21+Math.abs(s.path.length-COLS));
           if(enemy.burnUntil>s.time && enemy.burnTick<=s.time){enemy.hp-=5;enemy.burnTick=s.time+.3;}
@@ -265,16 +289,16 @@ export default function Game() {
         s.shots.forEach(x=>x.life-=dt);s.shots=s.shots.filter(x=>x.life>0);
         const escaped=s.enemies.filter(x=>x.progress>=1); if(escaped.length){s.lives-=escaped.reduce((n,e)=>n+(e.kind==="tank"?3:1),0);s.enemies=s.enemies.filter(x=>x.progress<1);sync();}
         const dead=s.enemies.filter(x=>x.hp<=0); if(dead.length){s.credits+=dead.reduce((n,e)=>n+(e.kind==="tank"?20:e.kind==="drone"?13:9),0);s.enemies=s.enemies.filter(x=>x.hp>0);sync();}
-        if(s.lives<=0){s.lives=0;s.running=false;setGameOver(true);const newBest=Math.max(best,s.wave);setBest(newBest);localStorage.setItem("holdfast-best",String(newBest));sync();}
-        else if(s.running&&!s.spawning.length&&!s.enemies.length){s.running=false;s.credits+=30+Math.floor(s.wave*4);setToast(`Sector held · +${30+Math.floor(s.wave*4)} supply`);sync();}
+        if(s.lives<=0){s.lives=0;s.running=false;setGameOver(true);const newBest=Math.max(best,s.sector+1);setBest(newBest);localStorage.setItem("holdfast-best",String(newBest));sync();}
+        else if(s.running&&!s.spawning.length&&!s.enemies.length){s.running=false;if(s.wave>=s.targetWaves){setSectorComplete(true);const newBest=Math.max(best,s.sector+1);setBest(newBest);localStorage.setItem("holdfast-best",String(newBest));setToast("Sector objective complete");}else{s.credits+=30+Math.floor(s.wave*4);setToast(`Wave cleared · +${30+Math.floor(s.wave*4)} supply`);}sync();}
       }
       draw(); raf=requestAnimationFrame(tick);
     };
     raf=requestAnimationFrame(tick); return()=>cancelAnimationFrame(raf);
-  },[best,config.biome,config.difficulty,gameOver,started,sync]);
+  },[best,config.biome,config.difficulty,gameOver,sectorComplete,started,sync]);
 
   const placeTower = (event: React.PointerEvent<HTMLCanvasElement>) => {
-    if(!started||gameOver)return; const canvas=canvasRef.current!;const r=canvas.getBoundingClientRect();const cell=Math.min(r.width/COLS,r.height/ROWS);const ox=(r.width-COLS*cell)/2,oy=(r.height-ROWS*cell)/2;const x=Math.floor((event.clientX-r.left-ox)/cell),y=Math.floor((event.clientY-r.top-oy)/cell);if(x<0||x>=COLS||y<0||y>=ROWS)return;
+    if(!started||gameOver||sectorComplete)return; const canvas=canvasRef.current!;const r=canvas.getBoundingClientRect();const cell=Math.min(r.width/COLS,r.height/ROWS);const ox=(r.width-COLS*cell)/2,oy=(r.height-ROWS*cell)/2;const x=Math.floor((event.clientX-r.left-ox)/cell),y=Math.floor((event.clientY-r.top-oy)/cell);if(x<0||x>=COLS||y<0||y>=ROWS)return;
     const s=stateRef.current;if(distanceToPath(s.path,x,y)<.78){setToast("Keep the supply road clear");return;}const existing=s.towers.find(t=>t.x===x&&t.y===y);if(existing){const cost=Math.floor(TOWERS[existing.kind].cost*.65*existing.level);if(existing.level>=3){setToast("Tower already at maximum level");return;}if(s.credits<cost){setToast(`Need ${cost-s.credits} more supply to upgrade`);return;}s.credits-=cost;existing.level++;setToast(`${TOWERS[existing.kind].name} upgraded to Mk ${existing.level}`);sync();return;}
     const data=TOWERS[selected];if(s.credits<data.cost){setToast(`Need ${data.cost-s.credits} more supply`);return;}s.credits-=data.cost;s.towers.push({id:s.nextId++,kind:selected,x,y,cooldown:0,level:1});setToast(`${data.name} deployed`);sync();
   };
@@ -282,7 +306,7 @@ export default function Game() {
   return <main className="app-shell">
     <header className="topbar">
       <div className="brand"><span className="brand-mark">H</span><div><strong>HOLDFAST</strong><small>PROCEDURAL DEFENCE</small></div></div>
-      <div className="status-strip"><div><span>WAVE</span><b>{wave || "—"}</b></div><div><span>SUPPLY</span><b>{credits}</b></div><div><span>CORE</span><b className={lives<6?"danger":""}>{lives}</b></div><div className="best"><span>BEST</span><b>{best}</b></div></div>
+      <div className="status-strip"><div><span>SECTOR</span><b>{started?sector+1:"—"}</b></div><div><span>WAVES</span><b>{started?`${wave}/${wavesForSector(sector)}`:"—"}</b></div><div><span>SUPPLY</span><b>{credits}</b></div><div><span>CORE</span><b className={lives<6?"danger":""}>{lives}</b></div><div className="best"><span>RUN BEST</span><b>{best}</b></div></div>
       <div className="controls"><button onClick={togglePause} disabled={!started||gameOver} aria-label={paused?"Resume":"Pause"}>{paused?"▶":"Ⅱ"}</button><button onClick={cycleSpeed} disabled={!started||gameOver} aria-label="Game speed">{speed}×</button></div>
     </header>
 
@@ -297,7 +321,7 @@ export default function Game() {
 
       <div className="battlefield-wrap">
         <canvas ref={canvasRef} onPointerDown={placeTower} aria-label="Procedural battlefield. Tap open ground to place the selected tower."/>
-        <div className="map-tag"><span>{config.seed}</span><b>{config.biome} · {config.route}</b></div>
+        <div className="map-tag"><span>{started?`${stateRef.current.campaignSeed}-${sector+1}`:config.seed}</span><b>{config.biome} · {config.route}</b></div>
         <div className="toast" key={toast}>{toast}</div>
         {!started&&<div className="briefing">
           <span className="eyebrow">NEW OPERATION</span><h1>Every road is<br/><em>new territory.</em></h1><p>Generate a sector. Read the route. Build for the threat.</p>
@@ -306,12 +330,13 @@ export default function Game() {
             <label><span>BIOME</span><select value={config.biome} onChange={e=>setConfig({...config,biome:e.target.value as Biome})}><option value="meadow">Verdant</option><option value="desert">Badlands</option><option value="tundra">Tundra</option></select></label>
             <label><span>ROUTE PROFILE</span><select value={config.route} onChange={e=>setConfig({...config,route:e.target.value as Config["route"]})}><option value="gentle">Gentle</option><option value="winding">Winding</option><option value="chaotic">Chaotic</option></select></label>
             <label><span>THREAT</span><select value={config.difficulty} onChange={e=>setConfig({...config,difficulty:e.target.value as Config["difficulty"]})}><option value="relaxed">Relaxed</option><option value="standard">Standard</option><option value="brutal">Brutal</option></select></label>
-          </div><button className="primary" onClick={()=>reset()}>GENERATE SECTOR <span>→</span></button>
+          </div><button className="primary" onClick={()=>startCampaign()}>BEGIN CAMPAIGN <span>→</span></button>
         </div>}
-        {gameOver&&<div className="briefing gameover"><span className="eyebrow">SECTOR LOST</span><h1>You held for<br/><em>{wave} waves.</em></h1><p>The enemy adapted. Reconfigure and return stronger.</p><div className="gameover-actions"><button className="primary" onClick={()=>reset()}>RETRY SECTOR</button><button className="secondary" onClick={()=>setStarted(false)}>NEW MAP</button></div></div>}
+        {sectorComplete&&<div className="briefing gameover"><span className="eyebrow">SECTOR {sector+1} SECURED</span><h1>Road clear.<br/><em>Move forward.</em></h1><p>Sector {sector+2} has a new layout, tougher enemies, and a {wavesForSector(sector+1)}-wave objective.</p><div className="gameover-actions"><button className="primary" onClick={advanceSector}>ENTER SECTOR {sector+2}</button></div></div>}
+        {gameOver&&<div className="briefing gameover"><span className="eyebrow">CAMPAIGN ENDED</span><h1>You reached<br/><em>sector {sector+1}.</em></h1><p>Replay this exact sequence to master it, or generate an entirely new course.</p><div className="gameover-actions"><button className="primary" onClick={()=>startCampaign()}>RETRY THIS COURSE</button><button className="secondary" onClick={startNewCourse}>NEW COURSE</button></div></div>}
       </div>
     </section>
 
-    <footer className="command-bar"><div className="mission"><span className={`pulse ${stateRef.current.running?"live":""}`}/><div><small>{stateRef.current.running?"IN CONTACT":wave?"SECTOR SECURED":"AWAITING DEPLOYMENT"}</small><strong>{stateRef.current.running?`${stateRef.current.enemies.length + stateRef.current.spawning.length} hostiles tracked`:wave?"Prepare for the next assault":"Build towers before launching"}</strong></div></div><button className="wave-button" onClick={startWave} disabled={!started||stateRef.current.running||gameOver}>{stateRef.current.running?"WAVE ACTIVE":`DEPLOY WAVE ${wave+1}`} <span>→</span></button></footer>
+    <footer className="command-bar"><div className="mission"><span className={`pulse ${stateRef.current.running?"live":""}`}/><div><small>{stateRef.current.running?"IN CONTACT":sectorComplete?"OBJECTIVE COMPLETE":wave?"WAVE CLEARED":"AWAITING DEPLOYMENT"}</small><strong>{stateRef.current.running?`${stateRef.current.enemies.length + stateRef.current.spawning.length} hostiles tracked`:sectorComplete?"Advance to the next sector":wave?`${wavesForSector(sector)-wave} waves remain`:"Build towers before launching"}</strong></div></div><button className="wave-button" onClick={startWave} disabled={!started||stateRef.current.running||gameOver||sectorComplete}>{stateRef.current.running?"WAVE ACTIVE":sectorComplete?"SECTOR CLEAR":`DEPLOY WAVE ${wave+1}`} <span>→</span></button></footer>
   </main>;
 }
