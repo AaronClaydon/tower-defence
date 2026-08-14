@@ -69,6 +69,9 @@ const MULTIPLIER: Record<TowerKind, Record<EnemyKind, number>> = {
   cryo: { runner: 0.85, trooper: 0.8, tank: 0.7, drone: 1.25 },
 };
 
+const TOWER_UNLOCK: Record<TowerKind, number> = { kinetic: 0, flame: 1, cryo: 2, arc: 3 };
+const ENEMY_UNLOCK: Record<EnemyKind, number> = { runner: 0, trooper: 1, drone: 2, tank: 3 };
+
 function hashSeed(value: string) {
   let hash = 2166136261;
   for (let i = 0; i < value.length; i++) {
@@ -136,12 +139,12 @@ function distanceToPath(path: Point[], x: number, y: number) {
   return min;
 }
 
-function waveMix(wave: number): EnemyKind[] {
+function waveMix(wave: number, sector: number): EnemyKind[] {
   const count = 5 + Math.floor(wave * 1.65);
   return Array.from({ length: count }, (_, i) => {
-    if (wave >= 5 && i % 7 === 4) return "tank";
-    if (wave >= 4 && i % 6 === 2) return "drone";
-    if (wave >= 2 && i % 4 === 1) return "trooper";
+    if (sector >= ENEMY_UNLOCK.tank && i % 7 === 4) return "tank";
+    if (sector >= ENEMY_UNLOCK.drone && i % 6 === 2) return "drone";
+    if (sector >= ENEMY_UNLOCK.trooper && i % 4 === 1) return "trooper";
     return "runner";
   });
 }
@@ -152,6 +155,24 @@ function wavesForSector(sector: number) {
 
 function randomCourseSeed() {
   return Math.random().toString(36).slice(2, 8).toUpperCase();
+}
+
+function configForSector(campaignSeed: string, sector: number): Config {
+  const random = mulberry32(hashSeed(`${campaignSeed}:sector:${sector}`));
+  const biomes: Biome[] = ["meadow", "desert", "tundra"];
+  const routes: Config["route"][] = sector < 2 ? ["gentle", "winding"] : ["gentle", "winding", "chaotic"];
+  return {
+    seed: `${campaignSeed}-${sector + 1}`,
+    biome: biomes[Math.floor(random() * biomes.length)],
+    route: routes[Math.floor(random() * routes.length)],
+    difficulty: "standard",
+  };
+}
+
+function sectorUnlock(sector: number) {
+  const tower = (Object.keys(TOWER_UNLOCK) as TowerKind[]).find(kind => TOWER_UNLOCK[kind] === sector);
+  const enemy = (Object.keys(ENEMY_UNLOCK) as EnemyKind[]).find(kind => ENEMY_UNLOCK[kind] === sector);
+  return [tower ? TOWERS[tower].name : null, enemy ? ENEMIES[enemy].name : null].filter(Boolean).join(" + ");
 }
 
 const defaultConfig: Config = { seed: "EMBER-17", biome: "meadow", route: "winding", difficulty: "standard" };
@@ -172,9 +193,14 @@ export default function Game() {
   const [gameOver, setGameOver] = useState(false);
   const [sectorComplete, setSectorComplete] = useState(false);
   const [best, setBest] = useState(0);
+  const [savedRun, setSavedRun] = useState<{ campaignSeed: string; sector: number } | null>(null);
 
   useEffect(() => {
     setBest(Number(localStorage.getItem("holdfast-best") || 0));
+    const saved = localStorage.getItem("holdfast-campaign");
+    if (saved) {
+      try { setSavedRun(JSON.parse(saved)); } catch { localStorage.removeItem("holdfast-campaign"); }
+    }
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => undefined);
   }, []);
 
@@ -183,30 +209,33 @@ export default function Game() {
     setWave(s.wave); setSector(s.sector); setCredits(Math.floor(s.credits)); setLives(s.lives); setPaused(s.paused); setSpeed(s.speed);
   }, []);
 
-  const buildSector = useCallback((newConfig: Config, campaignSeed: string, nextSector: number) => {
-    const sectorConfig = { ...newConfig, seed: `${campaignSeed}-${nextSector + 1}` };
-    stateRef.current = { towers: [], enemies: [], shots: [], path: makePath(sectorConfig), credits: newConfig.difficulty === "relaxed" ? 330 : newConfig.difficulty === "brutal" ? 215 : 260, lives: newConfig.difficulty === "relaxed" ? 25 : newConfig.difficulty === "brutal" ? 14 : 20, wave: 0, sector: nextSector, targetWaves: wavesForSector(nextSector), campaignSeed, spawning: [], spawnTimer: 0, running: false, paused: false, speed: 1, time: 0, nextId: 1 };
-    setGameOver(false); setSectorComplete(false); setStarted(true); setToast(`Sector ${nextSector + 1} · survive ${wavesForSector(nextSector)} waves`); sync();
-  }, [config, sync]);
+  const buildSector = useCallback((campaignSeed: string, nextSector: number) => {
+    const sectorConfig = configForSector(campaignSeed, nextSector);
+    stateRef.current = { towers: [], enemies: [], shots: [], path: makePath(sectorConfig), credits: 260, lives: 20, wave: 0, sector: nextSector, targetWaves: wavesForSector(nextSector), campaignSeed, spawning: [], spawnTimer: 0, running: false, paused: false, speed: 1, time: 0, nextId: 1 };
+    setConfig(sectorConfig);
+    const save = { campaignSeed, sector: nextSector };
+    localStorage.setItem("holdfast-campaign", JSON.stringify(save));
+    setSavedRun(save);
+    setSelected("kinetic"); setGameOver(false); setSectorComplete(false); setStarted(true); setToast(`Sector ${nextSector + 1} · survive ${wavesForSector(nextSector)} waves`); sync();
+  }, [sync]);
 
-  const startCampaign = useCallback((newConfig = config) => buildSector(newConfig, newConfig.seed, 0), [buildSector, config]);
+  const startCampaign = useCallback((campaignSeed = randomCourseSeed()) => buildSector(campaignSeed, 0), [buildSector]);
 
   const advanceSector = useCallback(() => {
     const s = stateRef.current;
-    buildSector(config, s.campaignSeed, s.sector + 1);
-  }, [buildSector, config]);
+    buildSector(s.campaignSeed, s.sector + 1);
+  }, [buildSector]);
 
-  const startNewCourse = useCallback(() => {
-    const newConfig = { ...config, seed: randomCourseSeed() };
-    setConfig(newConfig);
-    buildSector(newConfig, newConfig.seed, 0);
-  }, [buildSector, config]);
+  const retrySector = useCallback(() => {
+    const s = stateRef.current;
+    buildSector(s.campaignSeed, s.sector);
+  }, [buildSector]);
 
   const startWave = useCallback(() => {
     const s = stateRef.current;
     if (s.running || s.paused || gameOver || sectorComplete) return;
     s.wave += 1;
-    s.spawning = waveMix(s.wave + s.sector * 2);
+    s.spawning = waveMix(s.wave + s.sector * 2, s.sector);
     s.spawnTimer = 0;
     s.running = true;
     setToast(s.wave % 5 === 0 ? "Armoured assault incoming" : `Wave ${s.wave} deployed`);
@@ -290,7 +319,7 @@ export default function Game() {
         const escaped=s.enemies.filter(x=>x.progress>=1); if(escaped.length){s.lives-=escaped.reduce((n,e)=>n+(e.kind==="tank"?3:1),0);s.enemies=s.enemies.filter(x=>x.progress<1);sync();}
         const dead=s.enemies.filter(x=>x.hp<=0); if(dead.length){s.credits+=dead.reduce((n,e)=>n+(e.kind==="tank"?20:e.kind==="drone"?13:9),0);s.enemies=s.enemies.filter(x=>x.hp>0);sync();}
         if(s.lives<=0){s.lives=0;s.running=false;setGameOver(true);const newBest=Math.max(best,s.sector+1);setBest(newBest);localStorage.setItem("holdfast-best",String(newBest));sync();}
-        else if(s.running&&!s.spawning.length&&!s.enemies.length){s.running=false;if(s.wave>=s.targetWaves){setSectorComplete(true);const newBest=Math.max(best,s.sector+1);setBest(newBest);localStorage.setItem("holdfast-best",String(newBest));setToast("Sector objective complete");}else{s.credits+=30+Math.floor(s.wave*4);setToast(`Wave cleared · +${30+Math.floor(s.wave*4)} supply`);}sync();}
+        else if(s.running&&!s.spawning.length&&!s.enemies.length){s.running=false;if(s.wave>=s.targetWaves){setSectorComplete(true);const newBest=Math.max(best,s.sector+1);setBest(newBest);localStorage.setItem("holdfast-best",String(newBest));const nextSave={campaignSeed:s.campaignSeed,sector:s.sector+1};localStorage.setItem("holdfast-campaign",JSON.stringify(nextSave));setSavedRun(nextSave);setToast("Sector objective complete");}else{s.credits+=30+Math.floor(s.wave*4);setToast(`Wave cleared · +${30+Math.floor(s.wave*4)} supply`);}sync();}
       }
       draw(); raf=requestAnimationFrame(tick);
     };
@@ -313,10 +342,10 @@ export default function Game() {
     <section className="play-area">
       <aside className="arsenal">
         <div className="panel-label">ARSENAL</div>
-        {(Object.keys(TOWERS) as TowerKind[]).map(kind=><button key={kind} className={`tower-card ${selected===kind?"selected":""}`} onClick={()=>setSelected(kind)} style={{"--tower":TOWERS[kind].color} as React.CSSProperties}>
-          <span className="tower-icon">{TOWERS[kind].short}</span><span className="tower-copy"><strong>{TOWERS[kind].name}</strong><small>{TOWERS[kind].note}</small></span><b>{TOWERS[kind].cost}</b>
-        </button>)}
-        <div className="intel"><div className="panel-label">FIELD INTEL</div><p><i className="runner-dot"/> Runners fear ballistic fire</p><p><i className="tank-dot"/> Tanks conduct arc damage</p><p><i className="trooper-dot"/> Troopers burn quickly</p><p><i className="drone-dot"/> Drones resist flame</p></div>
+        {(Object.keys(TOWERS) as TowerKind[]).map(kind=>{const locked=started&&sector<TOWER_UNLOCK[kind];return <button key={kind} disabled={locked} className={`tower-card ${selected===kind?"selected":""} ${locked?"locked":""}`} onClick={()=>!locked&&setSelected(kind)} style={{"--tower":TOWERS[kind].color} as React.CSSProperties}>
+          <span className="tower-icon">{locked?"LOCK":TOWERS[kind].short}</span><span className="tower-copy"><strong>{TOWERS[kind].name}</strong><small>{locked?`Unlocks in sector ${TOWER_UNLOCK[kind]+1}`:TOWERS[kind].note}</small></span><b>{locked?`S${TOWER_UNLOCK[kind]+1}`:TOWERS[kind].cost}</b>
+        </button>})}
+        <div className="intel"><div className="panel-label">KNOWN THREATS</div><p><i className="runner-dot"/> Runners fear ballistic fire</p>{sector>=ENEMY_UNLOCK.trooper&&<p><i className="trooper-dot"/> Troopers burn quickly</p>}{sector>=ENEMY_UNLOCK.drone&&<p><i className="drone-dot"/> Drones resist flame</p>}{sector>=ENEMY_UNLOCK.tank&&<p><i className="tank-dot"/> Tanks conduct arc damage</p>}</div>
       </aside>
 
       <div className="battlefield-wrap">
@@ -324,16 +353,11 @@ export default function Game() {
         <div className="map-tag"><span>{started?`${stateRef.current.campaignSeed}-${sector+1}`:config.seed}</span><b>{config.biome} · {config.route}</b></div>
         <div className="toast" key={toast}>{toast}</div>
         {!started&&<div className="briefing">
-          <span className="eyebrow">NEW OPERATION</span><h1>Every road is<br/><em>new territory.</em></h1><p>Generate a sector. Read the route. Build for the threat.</p>
-          <div className="config-grid">
-            <label><span>MAP SEED</span><div className="seed-field"><input value={config.seed} maxLength={18} onChange={e=>setConfig({...config,seed:e.target.value.toUpperCase()})}/><button onClick={()=>setConfig({...config,seed:Math.random().toString(36).slice(2,8).toUpperCase()})}>↻</button></div></label>
-            <label><span>BIOME</span><select value={config.biome} onChange={e=>setConfig({...config,biome:e.target.value as Biome})}><option value="meadow">Verdant</option><option value="desert">Badlands</option><option value="tundra">Tundra</option></select></label>
-            <label><span>ROUTE PROFILE</span><select value={config.route} onChange={e=>setConfig({...config,route:e.target.value as Config["route"]})}><option value="gentle">Gentle</option><option value="winding">Winding</option><option value="chaotic">Chaotic</option></select></label>
-            <label><span>THREAT</span><select value={config.difficulty} onChange={e=>setConfig({...config,difficulty:e.target.value as Config["difficulty"]})}><option value="relaxed">Relaxed</option><option value="standard">Standard</option><option value="brutal">Brutal</option></select></label>
-          </div><button className="primary" onClick={()=>startCampaign()}>BEGIN CAMPAIGN <span>→</span></button>
+          <span className="eyebrow">{savedRun?"OPERATION IN PROGRESS":"NEW OPERATION"}</span><h1>{savedRun?<>The road<br/><em>remembers.</em></>:<>Every road is<br/><em>new territory.</em></>}</h1><p>{savedRun?`Your ${savedRun.campaignSeed} campaign is saved at Sector ${savedRun.sector+1}.` : "Each campaign generates its own biomes, routes, threats, and unlock path. Survive as long as you can."}</p>
+          <div className="gameover-actions">{savedRun&&<button className="primary" onClick={()=>buildSector(savedRun.campaignSeed,savedRun.sector)}>CONTINUE SECTOR {savedRun.sector+1}</button>}<button className={savedRun?"secondary":"primary"} onClick={()=>startCampaign()}>NEW CAMPAIGN</button></div>
         </div>}
-        {sectorComplete&&<div className="briefing gameover"><span className="eyebrow">SECTOR {sector+1} SECURED</span><h1>Road clear.<br/><em>Move forward.</em></h1><p>Sector {sector+2} has a new layout, tougher enemies, and a {wavesForSector(sector+1)}-wave objective.</p><div className="gameover-actions"><button className="primary" onClick={advanceSector}>ENTER SECTOR {sector+2}</button></div></div>}
-        {gameOver&&<div className="briefing gameover"><span className="eyebrow">CAMPAIGN ENDED</span><h1>You reached<br/><em>sector {sector+1}.</em></h1><p>Replay this exact sequence to master it, or generate an entirely new course.</p><div className="gameover-actions"><button className="primary" onClick={()=>startCampaign()}>RETRY THIS COURSE</button><button className="secondary" onClick={startNewCourse}>NEW COURSE</button></div></div>}
+        {sectorComplete&&<div className="briefing gameover"><span className="eyebrow">SECTOR {sector+1} SECURED</span><h1>Road clear.<br/><em>Move forward.</em></h1><p>Sector {sector+2} has a new layout, tougher enemies, and a {wavesForSector(sector+1)}-wave objective.{sectorUnlock(sector+1)&&<> New intel: <strong>{sectorUnlock(sector+1)}</strong>.</>}</p><div className="gameover-actions"><button className="primary" onClick={advanceSector}>ENTER SECTOR {sector+2}</button></div></div>}
+        {gameOver&&<div className="briefing gameover"><span className="eyebrow">SECTOR {sector+1} LOST</span><h1>Hold the line.<br/><em>Try it again.</em></h1><p>Your campaign and generated map sequence are saved. Retry this sector, or deliberately return to the beginning.</p><div className="gameover-actions"><button className="primary" onClick={retrySector}>RETRY SECTOR {sector+1}</button><button className="secondary" onClick={()=>startCampaign(stateRef.current.campaignSeed)}>RESTART CAMPAIGN</button></div></div>}
       </div>
     </section>
 
