@@ -11,6 +11,9 @@
     "start": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vinext start",
     "test": "npm run build && node --test tests/rendered-html.test.mjs",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
+    "balance": "node scripts/balance-sim.mjs",
+    "balance:search": "node scripts/balance-sim.mjs --search",
+    "balance:verify": "node scripts/balance-sim.mjs --verify",
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {

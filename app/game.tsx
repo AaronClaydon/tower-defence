@@ -49,10 +49,10 @@ const ROWS = 11;
 const TAU = Math.PI * 2;
 
 const TOWERS: Record<TowerKind, { name: string; short: string; cost: number; damage: number; range: number; rate: number; color: string; note: string }> = {
-  kinetic: { name: "Ballistic", short: "BAL", cost: 70, damage: 18, range: 2.65, rate: 0.55, color: "#f4c95d", note: "Reliable · shreds runners" },
-  arc: { name: "Arc coil", short: "ARC", cost: 115, damage: 30, range: 2.35, rate: 1.0, color: "#6de5ff", note: "Anti-armour · chains sparks" },
-  flame: { name: "Incinerator", short: "FLM", cost: 95, damage: 12, range: 1.85, rate: 0.35, color: "#ff7657", note: "Burns groups · anti-personnel" },
-  cryo: { name: "Cryo pulse", short: "CRY", cost: 90, damage: 7, range: 2.2, rate: 0.75, color: "#aab7ff", note: "Slows anything it hits" },
+  kinetic: { name: "Ballistic", short: "BAL", cost: 65, damage: 18, range: 2.65, rate: 0.55, color: "#f4c95d", note: "Reliable · shreds runners" },
+  arc: { name: "Arc coil", short: "ARC", cost: 110, damage: 30, range: 2.35, rate: 1.0, color: "#6de5ff", note: "Anti-armour · chains sparks" },
+  flame: { name: "Incinerator", short: "FLM", cost: 90, damage: 12, range: 1.85, rate: 0.35, color: "#ff7657", note: "Burns groups · anti-personnel" },
+  cryo: { name: "Cryo pulse", short: "CRY", cost: 85, damage: 7, range: 2.2, rate: 0.75, color: "#aab7ff", note: "Slows anything it hits" },
 };
 
 const ENEMIES: Record<EnemyKind, { name: string; color: string; baseHp: number; speed: number }> = {
@@ -150,7 +150,11 @@ function waveMix(wave: number, sector: number): EnemyKind[] {
 }
 
 function wavesForSector(sector: number) {
-  return 3 + Math.min(4, Math.floor(sector / 2));
+  return 3 + Math.min(2, Math.floor(sector / 2));
+}
+
+function startingSupply(sector: number) {
+  return 210 + sector * 20;
 }
 
 function randomCourseSeed() {
@@ -179,16 +183,20 @@ const defaultConfig: Config = { seed: "EMBER-17", biome: "meadow", route: "windi
 
 export default function Game() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const stateRef = useRef({ towers: [] as Tower[], enemies: [] as Enemy[], shots: [] as Shot[], path: makePath(defaultConfig), credits: 260, lives: 20, wave: 0, sector: 0, targetWaves: wavesForSector(0), campaignSeed: defaultConfig.seed, spawning: [] as EnemyKind[], spawnTimer: 0, running: false, paused: false, speed: 1, time: 0, nextId: 1 });
+  const artworkRef = useRef<{ units?: HTMLImageElement; terrain?: HTMLImageElement }>({});
+  const stateRef = useRef({ towers: [] as Tower[], enemies: [] as Enemy[], shots: [] as Shot[], path: makePath(defaultConfig), credits: startingSupply(0), lives: 20, wave: 0, sector: 0, targetWaves: wavesForSector(0), campaignSeed: defaultConfig.seed, spawning: [] as EnemyKind[], spawnTimer: 0, running: false, paused: false, speed: 1, time: 0, nextId: 1 });
   const [config, setConfig] = useState(defaultConfig);
   const [started, setStarted] = useState(false);
   const [selected, setSelected] = useState<TowerKind>("kinetic");
   const [wave, setWave] = useState(0);
   const [sector, setSector] = useState(0);
-  const [credits, setCredits] = useState(260);
+  const [credits, setCredits] = useState(startingSupply(0));
   const [lives, setLives] = useState(20);
   const [paused, setPaused] = useState(false);
   const [speed, setSpeed] = useState(1);
+  const [running, setRunning] = useState(false);
+  const [hostiles, setHostiles] = useState(0);
+  const [campaignSeed, setCampaignSeed] = useState(defaultConfig.seed);
   const [toast, setToast] = useState("Select a tower, then tap open ground");
   const [gameOver, setGameOver] = useState(false);
   const [sectorComplete, setSectorComplete] = useState(false);
@@ -196,22 +204,31 @@ export default function Game() {
   const [savedRun, setSavedRun] = useState<{ campaignSeed: string; sector: number } | null>(null);
 
   useEffect(() => {
-    setBest(Number(localStorage.getItem("holdfast-best") || 0));
-    const saved = localStorage.getItem("holdfast-campaign");
-    if (saved) {
-      try { setSavedRun(JSON.parse(saved)); } catch { localStorage.removeItem("holdfast-campaign"); }
-    }
+    const hydrationFrame = requestAnimationFrame(() => {
+      setBest(Number(localStorage.getItem("holdfast-best") || 0));
+      const saved = localStorage.getItem("holdfast-campaign");
+      if (saved) {
+        try { setSavedRun(JSON.parse(saved)); } catch { localStorage.removeItem("holdfast-campaign"); }
+      }
+    });
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+    const units = new Image();
+    const terrain = new Image();
+    units.src = "/game-units.png";
+    terrain.src = "/game-terrain.png";
+    units.onload = () => { artworkRef.current.units = units; };
+    terrain.onload = () => { artworkRef.current.terrain = terrain; };
+    return () => cancelAnimationFrame(hydrationFrame);
   }, []);
 
   const sync = useCallback(() => {
     const s = stateRef.current;
-    setWave(s.wave); setSector(s.sector); setCredits(Math.floor(s.credits)); setLives(s.lives); setPaused(s.paused); setSpeed(s.speed);
+    setWave(s.wave); setSector(s.sector); setCredits(Math.floor(s.credits)); setLives(s.lives); setPaused(s.paused); setSpeed(s.speed); setRunning(s.running); setHostiles(s.enemies.length + s.spawning.length); setCampaignSeed(s.campaignSeed);
   }, []);
 
   const buildSector = useCallback((campaignSeed: string, nextSector: number) => {
     const sectorConfig = configForSector(campaignSeed, nextSector);
-    stateRef.current = { towers: [], enemies: [], shots: [], path: makePath(sectorConfig), credits: 260, lives: 20, wave: 0, sector: nextSector, targetWaves: wavesForSector(nextSector), campaignSeed, spawning: [], spawnTimer: 0, running: false, paused: false, speed: 1, time: 0, nextId: 1 };
+    stateRef.current = { towers: [], enemies: [], shots: [], path: makePath(sectorConfig), credits: startingSupply(nextSector), lives: 20, wave: 0, sector: nextSector, targetWaves: wavesForSector(nextSector), campaignSeed, spawning: [], spawnTimer: 0, running: false, paused: false, speed: 1, time: 0, nextId: 1 };
     setConfig(sectorConfig);
     const save = { campaignSeed, sector: nextSector };
     localStorage.setItem("holdfast-campaign", JSON.stringify(save));
@@ -235,7 +252,7 @@ export default function Game() {
     const s = stateRef.current;
     if (s.running || s.paused || gameOver || sectorComplete) return;
     s.wave += 1;
-    s.spawning = waveMix(s.wave + s.sector * 2, s.sector);
+    s.spawning = waveMix(s.wave + Math.floor(s.sector * .5), s.sector);
     s.spawnTimer = 0;
     s.running = true;
     setToast(s.wave % 5 === 0 ? "Armoured assault incoming" : `Wave ${s.wave} deployed`);
@@ -262,36 +279,70 @@ export default function Game() {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       const w = rect.width, h = rect.height, cell = Math.min(w / COLS, h / ROWS);
       const ox = (w - COLS * cell) / 2, oy = (h - ROWS * cell) / 2;
-      const palette = config.biome === "desert" ? ["#352f26", "#40382b", "#806b49"] : config.biome === "tundra" ? ["#263640", "#2d424c", "#617886"] : ["#20372f", "#29473a", "#60755b"];
+      const palette = config.biome === "desert" ? ["#3d2d20", "#946c42", "#b58b58"] : config.biome === "tundra" ? ["#24333a", "#61777b", "#91a4a3"] : ["#1c3024", "#635940", "#8b8060"];
       ctx.clearRect(0, 0, w, h); ctx.fillStyle = palette[0]; ctx.fillRect(0, 0, w, h);
-      for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
-        ctx.fillStyle = (x + y) % 2 ? palette[0] : palette[1];
-        ctx.fillRect(ox + x * cell + 0.5, oy + y * cell + 0.5, cell - 1, cell - 1);
+      const terrain = artworkRef.current.terrain;
+      if (terrain) {
+        const biomeIndex = { meadow: 0, desert: 1, tundra: 2 }[config.biome];
+        const sourceWidth = terrain.naturalWidth / 3;
+        const sourceHeight = Math.min(terrain.naturalHeight, sourceWidth * h / w);
+        const availableY = Math.max(0, terrain.naturalHeight - sourceHeight);
+        const sourceY = hashSeed(config.seed) % Math.max(1, Math.floor(availableY));
+        ctx.drawImage(terrain, biomeIndex * sourceWidth, sourceY, sourceWidth, sourceHeight, 0, 0, w, h);
+        const shade = ctx.createLinearGradient(0, 0, 0, h);
+        shade.addColorStop(0, "rgba(7,13,14,.08)"); shade.addColorStop(1, "rgba(7,13,14,.26)");
+        ctx.fillStyle = shade; ctx.fillRect(0, 0, w, h);
+      } else {
+        for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
+          ctx.fillStyle = (x + y) % 2 ? palette[0] : palette[1];
+          ctx.fillRect(ox + x * cell + 0.5, oy + y * cell + 0.5, cell - 1, cell - 1);
+        }
       }
       const path = stateRef.current.path;
       ctx.lineJoin = "round"; ctx.lineCap = "round";
-      ctx.beginPath(); path.forEach((p, i) => { const px = ox + (p.x + 0.5) * cell, py = oy + (p.y + 0.5) * cell; i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
-      ctx.strokeStyle = "rgba(8,14,17,.36)"; ctx.lineWidth = cell * 0.92; ctx.stroke();
-      ctx.strokeStyle = palette[2]; ctx.lineWidth = cell * 0.68; ctx.stroke();
-      ctx.setLineDash([cell * .15, cell * .28]); ctx.strokeStyle = "rgba(240,225,171,.24)"; ctx.lineWidth = 2; ctx.stroke(); ctx.setLineDash([]);
+      ctx.beginPath(); path.forEach((p, i) => { const px = ox + (p.x + 0.5) * cell, py = oy + (p.y + 0.5) * cell; if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py); });
+      ctx.strokeStyle = "rgba(6,10,11,.52)"; ctx.lineWidth = cell * 1.02; ctx.stroke();
+      ctx.strokeStyle = palette[1]; ctx.lineWidth = cell * .82; ctx.stroke();
+      ctx.strokeStyle = palette[2]; ctx.lineWidth = cell * .58; ctx.stroke();
+      ctx.setLineDash([cell * .13, cell * .32]); ctx.strokeStyle = "rgba(244,230,188,.27)"; ctx.lineWidth = 2; ctx.stroke(); ctx.setLineDash([]);
 
       const toPx = (p: Point) => ({ x: ox + (p.x + .5) * cell, y: oy + (p.y + .5) * cell });
+      const units = artworkRef.current.units;
+      const towerCrop: Record<TowerKind, [number, number, number, number]> = {
+        kinetic: [70, 55, 290, 390], flame: [420, 55, 285, 390], cryo: [780, 55, 290, 400], arc: [1155, 65, 300, 385],
+      };
+      const enemyCrop: Record<EnemyKind, [number, number, number, number]> = {
+        runner: [105, 570, 225, 310], trooper: [420, 550, 275, 340], drone: [715, 555, 345, 335], tank: [1135, 450, 320, 535],
+      };
       for (const tower of stateRef.current.towers) {
         const p = toPx(tower); const data = TOWERS[tower.kind];
-        ctx.beginPath(); ctx.arc(p.x, p.y, cell * .34, 0, TAU); ctx.fillStyle = "#10191d"; ctx.fill();
-        ctx.lineWidth = 2; ctx.strokeStyle = data.color; ctx.stroke();
-        ctx.beginPath(); ctx.arc(p.x, p.y, cell * .18, 0, TAU); ctx.fillStyle = data.color; ctx.fill();
-        ctx.fillStyle = "#091014"; ctx.font = `700 ${Math.max(8, cell * .18)}px monospace`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(data.short[0], p.x, p.y + 1);
+        ctx.beginPath(); ctx.ellipse(p.x, p.y + cell * .28, cell * .43, cell * .18, 0, 0, TAU); ctx.fillStyle = "rgba(3,7,8,.45)"; ctx.fill();
+        if (units) {
+          const [sx, sy, sw, sh] = towerCrop[tower.kind];
+          ctx.drawImage(units, sx, sy, sw, sh, p.x - cell * .56, p.y - cell * .62, cell * 1.12, cell * 1.2);
+        } else {
+          ctx.beginPath(); ctx.arc(p.x, p.y, cell * .34, 0, TAU); ctx.fillStyle = "#10191d"; ctx.fill();
+          ctx.lineWidth = 2; ctx.strokeStyle = data.color; ctx.stroke();
+          ctx.beginPath(); ctx.arc(p.x, p.y, cell * .18, 0, TAU); ctx.fillStyle = data.color; ctx.fill();
+        }
+        if (tower.level > 1) {
+          ctx.beginPath(); ctx.arc(p.x + cell * .31, p.y - cell * .3, cell * .13, 0, TAU); ctx.fillStyle = data.color; ctx.fill();
+          ctx.fillStyle = "#081012"; ctx.font = `800 ${Math.max(8, cell * .16)}px monospace`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(String(tower.level), p.x + cell * .31, p.y - cell * .29);
+        }
       }
       for (const enemy of stateRef.current.enemies) {
         const pos = toPx(pointOnPath(path, enemy.progress)); const data = ENEMIES[enemy.kind];
-        ctx.save(); ctx.translate(pos.x, pos.y);
-        if (enemy.kind === "tank") { ctx.fillStyle = data.color; ctx.fillRect(-cell*.3,-cell*.22,cell*.6,cell*.44); ctx.fillStyle="#253038";ctx.fillRect(-cell*.1,-cell*.3,cell*.38,cell*.18); }
-        else if (enemy.kind === "drone") { ctx.rotate(Math.PI/4); ctx.fillStyle=data.color;ctx.fillRect(-cell*.22,-cell*.22,cell*.44,cell*.44);ctx.rotate(-Math.PI/4);ctx.fillStyle="#151d24";ctx.fillRect(-cell*.05,-cell*.32,cell*.1,cell*.64); }
-        else { ctx.beginPath();ctx.arc(0,0,cell*(enemy.kind==="runner"?.2:.25),0,TAU);ctx.fillStyle=data.color;ctx.fill();ctx.strokeStyle="#10181c";ctx.lineWidth=2;ctx.stroke(); }
-        ctx.restore();
-        ctx.fillStyle = "rgba(5,8,10,.65)"; ctx.fillRect(pos.x-cell*.3,pos.y-cell*.39,cell*.6,4);
-        ctx.fillStyle = enemy.burnUntil > stateRef.current.time ? "#ff7657" : "#71e2a6"; ctx.fillRect(pos.x-cell*.3,pos.y-cell*.39,cell*.6*Math.max(0,enemy.hp/enemy.maxHp),4);
+        const size = enemy.kind === "runner" ? [.5, .7] : enemy.kind === "trooper" ? [.68, .82] : enemy.kind === "drone" ? [.95, .82] : [.72, 1.08];
+        ctx.beginPath(); ctx.ellipse(pos.x, pos.y + cell * size[1] * .28, cell * size[0] * .42, cell * size[1] * .17, 0, 0, TAU); ctx.fillStyle = "rgba(2,6,8,.48)"; ctx.fill();
+        if (units) {
+          const [sx, sy, sw, sh] = enemyCrop[enemy.kind];
+          ctx.drawImage(units, sx, sy, sw, sh, pos.x - cell * size[0] / 2, pos.y - cell * size[1] / 2, cell * size[0], cell * size[1]);
+        } else {
+          ctx.beginPath(); ctx.arc(pos.x, pos.y, cell * (enemy.kind === "runner" ? .2 : .27), 0, TAU); ctx.fillStyle = data.color; ctx.fill();
+        }
+        const barY = pos.y - cell * (size[1] / 2 + .1);
+        ctx.fillStyle = "rgba(5,8,10,.72)"; ctx.fillRect(pos.x-cell*.3,barY,cell*.6,4);
+        ctx.fillStyle = enemy.burnUntil > stateRef.current.time ? "#ff7657" : "#71e2a6"; ctx.fillRect(pos.x-cell*.3,barY,cell*.6*Math.max(0,enemy.hp/enemy.maxHp),4);
       }
       for (const shot of stateRef.current.shots) {
         const a=toPx(shot.from), b=toPx(shot.to); ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.strokeStyle=TOWERS[shot.kind].color;ctx.globalAlpha=Math.min(1,shot.life*8);ctx.lineWidth=shot.kind==="arc"?3:2;ctx.stroke();ctx.globalAlpha=1;
@@ -304,7 +355,7 @@ export default function Game() {
       const s=stateRef.current; const dt=realDt*s.speed;
       if (started && !s.paused && !gameOver && !sectorComplete) {
         s.time += dt;
-        if (s.spawning.length) { s.spawnTimer-=dt; if(s.spawnTimer<=0){ const kind=s.spawning.shift()!; const diff=config.difficulty==="relaxed"?.82:config.difficulty==="brutal"?1.25:1; const campaignScale=1+s.sector*.18; const hp=ENEMIES[kind].baseHp*(1+Math.pow(s.wave+s.sector,1.12)*.16)*diff*campaignScale; s.enemies.push({id:s.nextId++,kind,hp,maxHp:hp,speed:ENEMIES[kind].speed*(1+Math.min(.22,s.sector*.015)),progress:0,slowUntil:0,burnUntil:0,burnTick:0});s.spawnTimer=Math.max(.2,.82-(s.wave+s.sector)*.018); } }
+        if (s.spawning.length) { s.spawnTimer-=dt; if(s.spawnTimer<=0){ const kind=s.spawning.shift()!; const diff=config.difficulty==="relaxed"?.82:config.difficulty==="brutal"?1.25:1; const hpScale=(1+Math.pow(s.wave+s.sector*.5,1.12)*.16)*(1+s.sector*.06)*(1+Math.max(0,s.sector-3)*.03); const hp=ENEMIES[kind].baseHp*hpScale*diff; s.enemies.push({id:s.nextId++,kind,hp,maxHp:hp,speed:ENEMIES[kind].speed*(1+Math.min(.22,s.sector*.015)),progress:0,slowUntil:0,burnUntil:0,burnTick:0});s.spawnTimer=Math.max(.2,.82-(s.wave+s.sector)*.018); } }
         for(const enemy of s.enemies){
           const slow=enemy.slowUntil>s.time?.5:1; enemy.progress += dt*enemy.speed*slow/(21+Math.abs(s.path.length-COLS));
           if(enemy.burnUntil>s.time && enemy.burnTick<=s.time){enemy.hp-=5;enemy.burnTick=s.time+.3;}
@@ -317,14 +368,14 @@ export default function Game() {
         }
         s.shots.forEach(x=>x.life-=dt);s.shots=s.shots.filter(x=>x.life>0);
         const escaped=s.enemies.filter(x=>x.progress>=1); if(escaped.length){s.lives-=escaped.reduce((n,e)=>n+(e.kind==="tank"?3:1),0);s.enemies=s.enemies.filter(x=>x.progress<1);sync();}
-        const dead=s.enemies.filter(x=>x.hp<=0); if(dead.length){s.credits+=dead.reduce((n,e)=>n+(e.kind==="tank"?20:e.kind==="drone"?13:9),0);s.enemies=s.enemies.filter(x=>x.hp>0);sync();}
+        const dead=s.enemies.filter(x=>x.hp<=0); if(dead.length){s.credits+=dead.reduce((n,e)=>n+(e.kind==="tank"?20:e.kind==="drone"?13:e.kind==="trooper"?11:9),0);s.enemies=s.enemies.filter(x=>x.hp>0);sync();}
         if(s.lives<=0){s.lives=0;s.running=false;setGameOver(true);const newBest=Math.max(best,s.sector+1);setBest(newBest);localStorage.setItem("holdfast-best",String(newBest));sync();}
         else if(s.running&&!s.spawning.length&&!s.enemies.length){s.running=false;if(s.wave>=s.targetWaves){setSectorComplete(true);const newBest=Math.max(best,s.sector+1);setBest(newBest);localStorage.setItem("holdfast-best",String(newBest));const nextSave={campaignSeed:s.campaignSeed,sector:s.sector+1};localStorage.setItem("holdfast-campaign",JSON.stringify(nextSave));setSavedRun(nextSave);setToast("Sector objective complete");}else{s.credits+=30+Math.floor(s.wave*4);setToast(`Wave cleared · +${30+Math.floor(s.wave*4)} supply`);}sync();}
       }
       draw(); raf=requestAnimationFrame(tick);
     };
     raf=requestAnimationFrame(tick); return()=>cancelAnimationFrame(raf);
-  },[best,config.biome,config.difficulty,gameOver,sectorComplete,started,sync]);
+  },[best,config.biome,config.difficulty,config.seed,gameOver,sectorComplete,started,sync]);
 
   const placeTower = (event: React.PointerEvent<HTMLCanvasElement>) => {
     if(!started||gameOver||sectorComplete)return; const canvas=canvasRef.current!;const r=canvas.getBoundingClientRect();const cell=Math.min(r.width/COLS,r.height/ROWS);const ox=(r.width-COLS*cell)/2,oy=(r.height-ROWS*cell)/2;const x=Math.floor((event.clientX-r.left-ox)/cell),y=Math.floor((event.clientY-r.top-oy)/cell);if(x<0||x>=COLS||y<0||y>=ROWS)return;
@@ -343,14 +394,14 @@ export default function Game() {
       <aside className="arsenal">
         <div className="panel-label">ARSENAL</div>
         {(Object.keys(TOWERS) as TowerKind[]).map(kind=>{const locked=started&&sector<TOWER_UNLOCK[kind];return <button key={kind} disabled={locked} className={`tower-card ${selected===kind?"selected":""} ${locked?"locked":""}`} onClick={()=>!locked&&setSelected(kind)} style={{"--tower":TOWERS[kind].color} as React.CSSProperties}>
-          <span className="tower-icon">{locked?"LOCK":TOWERS[kind].short}</span><span className="tower-copy"><strong>{TOWERS[kind].name}</strong><small>{locked?`Unlocks in sector ${TOWER_UNLOCK[kind]+1}`:TOWERS[kind].note}</small></span><b>{locked?`S${TOWER_UNLOCK[kind]+1}`:TOWERS[kind].cost}</b>
+          <span className={`tower-icon tower-${kind}`}>{locked&&<small>LOCK</small>}</span><span className="tower-copy"><strong>{TOWERS[kind].name}</strong><small>{locked?`Unlocks in sector ${TOWER_UNLOCK[kind]+1}`:TOWERS[kind].note}</small></span><b>{locked?`S${TOWER_UNLOCK[kind]+1}`:TOWERS[kind].cost}</b>
         </button>})}
         <div className="intel"><div className="panel-label">KNOWN THREATS</div><p><i className="runner-dot"/> Runners fear ballistic fire</p>{sector>=ENEMY_UNLOCK.trooper&&<p><i className="trooper-dot"/> Troopers burn quickly</p>}{sector>=ENEMY_UNLOCK.drone&&<p><i className="drone-dot"/> Drones resist flame</p>}{sector>=ENEMY_UNLOCK.tank&&<p><i className="tank-dot"/> Tanks conduct arc damage</p>}</div>
       </aside>
 
       <div className="battlefield-wrap">
         <canvas ref={canvasRef} onPointerDown={placeTower} aria-label="Procedural battlefield. Tap open ground to place the selected tower."/>
-        <div className="map-tag"><span>{started?`${stateRef.current.campaignSeed}-${sector+1}`:config.seed}</span><b>{config.biome} · {config.route}</b></div>
+        <div className="map-tag"><span>{started?`${campaignSeed}-${sector+1}`:config.seed}</span><b>{config.biome} · {config.route}</b></div>
         <div className="toast" key={toast}>{toast}</div>
         {!started&&<div className="briefing">
           <span className="eyebrow">{savedRun?"OPERATION IN PROGRESS":"NEW OPERATION"}</span><h1>{savedRun?<>The road<br/><em>remembers.</em></>:<>Every road is<br/><em>new territory.</em></>}</h1><p>{savedRun?`Your ${savedRun.campaignSeed} campaign is saved at Sector ${savedRun.sector+1}.` : "Each campaign generates its own biomes, routes, threats, and unlock path. Survive as long as you can."}</p>
@@ -361,6 +412,6 @@ export default function Game() {
       </div>
     </section>
 
-    <footer className="command-bar"><div className="mission"><span className={`pulse ${stateRef.current.running?"live":""}`}/><div><small>{stateRef.current.running?"IN CONTACT":sectorComplete?"OBJECTIVE COMPLETE":wave?"WAVE CLEARED":"AWAITING DEPLOYMENT"}</small><strong>{stateRef.current.running?`${stateRef.current.enemies.length + stateRef.current.spawning.length} hostiles tracked`:sectorComplete?"Advance to the next sector":wave?`${wavesForSector(sector)-wave} waves remain`:"Build towers before launching"}</strong></div></div><button className="wave-button" onClick={startWave} disabled={!started||stateRef.current.running||gameOver||sectorComplete}>{stateRef.current.running?"WAVE ACTIVE":sectorComplete?"SECTOR CLEAR":`DEPLOY WAVE ${wave+1}`} <span>→</span></button></footer>
+    <footer className="command-bar"><div className="mission"><span className={`pulse ${running?"live":""}`}/><div><small>{running?"IN CONTACT":sectorComplete?"OBJECTIVE COMPLETE":wave?"WAVE CLEARED":"AWAITING DEPLOYMENT"}</small><strong>{running?`${hostiles} hostiles tracked`:sectorComplete?"Advance to the next sector":wave?`${wavesForSector(sector)-wave} waves remain`:"Build towers before launching"}</strong></div></div><button className="wave-button" onClick={startWave} disabled={!started||running||gameOver||sectorComplete}>{running?"WAVE ACTIVE":sectorComplete?"SECTOR CLEAR":`DEPLOY WAVE ${wave+1}`} <span>→</span></button></footer>
   </main>;
 }
