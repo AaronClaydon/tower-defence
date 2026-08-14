@@ -1,0 +1,11 @@
+{
+  "name": "Holdfast: Procedural Defence",
+  "short_name": "Holdfast",
+  "description": "A tactical procedural tower defence game.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#091012",
+  "theme_color": "#091012",
+  "orientation": "landscape",
+  "icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

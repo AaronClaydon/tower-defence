@@ -1,0 +1,317 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+
+type Point = { x: number; y: number };
+type TowerKind = "kinetic" | "arc" | "flame" | "cryo";
+type EnemyKind = "runner" | "trooper" | "tank" | "drone";
+type Biome = "meadow" | "desert" | "tundra";
+
+type Tower = {
+  id: number;
+  kind: TowerKind;
+  x: number;
+  y: number;
+  cooldown: number;
+  level: number;
+  targetId?: number;
+};
+
+type Enemy = {
+  id: number;
+  kind: EnemyKind;
+  hp: number;
+  maxHp: number;
+  speed: number;
+  progress: number;
+  slowUntil: number;
+  burnUntil: number;
+  burnTick: number;
+};
+
+type Shot = {
+  id: number;
+  from: Point;
+  to: Point;
+  kind: TowerKind;
+  life: number;
+};
+
+type Config = {
+  seed: string;
+  biome: Biome;
+  route: "gentle" | "winding" | "chaotic";
+  difficulty: "relaxed" | "standard" | "brutal";
+};
+
+const COLS = 18;
+const ROWS = 11;
+const TAU = Math.PI * 2;
+
+const TOWERS: Record<TowerKind, { name: string; short: string; cost: number; damage: number; range: number; rate: number; color: string; note: string }> = {
+  kinetic: { name: "Ballistic", short: "BAL", cost: 70, damage: 18, range: 2.65, rate: 0.55, color: "#f4c95d", note: "Reliable · shreds runners" },
+  arc: { name: "Arc coil", short: "ARC", cost: 115, damage: 30, range: 2.35, rate: 1.0, color: "#6de5ff", note: "Anti-armour · chains sparks" },
+  flame: { name: "Incinerator", short: "FLM", cost: 95, damage: 12, range: 1.85, rate: 0.35, color: "#ff7657", note: "Burns groups · anti-personnel" },
+  cryo: { name: "Cryo pulse", short: "CRY", cost: 90, damage: 7, range: 2.2, rate: 0.75, color: "#aab7ff", note: "Slows anything it hits" },
+};
+
+const ENEMIES: Record<EnemyKind, { name: string; color: string; baseHp: number; speed: number }> = {
+  runner: { name: "Runner", color: "#ffca68", baseHp: 42, speed: 1.42 },
+  trooper: { name: "Trooper", color: "#ff8f70", baseHp: 90, speed: 0.9 },
+  tank: { name: "Tank", color: "#8fa6b2", baseHp: 250, speed: 0.48 },
+  drone: { name: "Drone", color: "#bf9cff", baseHp: 115, speed: 1.08 },
+};
+
+const MULTIPLIER: Record<TowerKind, Record<EnemyKind, number>> = {
+  kinetic: { runner: 1.45, trooper: 1, tank: 0.45, drone: 0.85 },
+  arc: { runner: 0.8, trooper: 0.85, tank: 1.65, drone: 1.3 },
+  flame: { runner: 1.1, trooper: 1.5, tank: 0.55, drone: 0.35 },
+  cryo: { runner: 0.85, trooper: 0.8, tank: 0.7, drone: 1.25 },
+};
+
+function hashSeed(value: string) {
+  let hash = 2166136261;
+  for (let i = 0; i < value.length; i++) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+function mulberry32(seed: number) {
+  return () => {
+    seed |= 0;
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function makePath(config: Config): Point[] {
+  const random = mulberry32(hashSeed(config.seed));
+  const amplitude = config.route === "gentle" ? 0.35 : config.route === "winding" ? 0.62 : 0.82;
+  const path: Point[] = [];
+  let y = 2 + Math.floor(random() * (ROWS - 4));
+  path.push({ x: -0.5, y });
+  for (let x = 0; x < COLS; x++) {
+    path.push({ x, y });
+    if (x < COLS - 1 && random() < amplitude) {
+      const next = Math.max(1, Math.min(ROWS - 2, y + (random() > 0.5 ? 1 : -1)));
+      if (next !== y) path.push({ x: x + 0.48, y: next });
+      y = next;
+    }
+  }
+  path.push({ x: COLS - 0.2, y }, { x: COLS + 0.6, y });
+  return path;
+}
+
+function pointOnPath(path: Point[], progress: number): Point {
+  const segments: number[] = [];
+  let total = 0;
+  for (let i = 1; i < path.length; i++) {
+    const d = Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y);
+    segments.push(d);
+    total += d;
+  }
+  let distance = progress * total;
+  for (let i = 0; i < segments.length; i++) {
+    if (distance <= segments[i]) {
+      const t = distance / segments[i];
+      return { x: path[i].x + (path[i + 1].x - path[i].x) * t, y: path[i].y + (path[i + 1].y - path[i].y) * t };
+    }
+    distance -= segments[i];
+  }
+  return path[path.length - 1];
+}
+
+function distanceToPath(path: Point[], x: number, y: number) {
+  let min = Infinity;
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1], b = path[i];
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy)));
+    min = Math.min(min, Math.hypot(x - (a.x + t * dx), y - (a.y + t * dy)));
+  }
+  return min;
+}
+
+function waveMix(wave: number): EnemyKind[] {
+  const count = 5 + Math.floor(wave * 1.65);
+  return Array.from({ length: count }, (_, i) => {
+    if (wave >= 5 && i % 7 === 4) return "tank";
+    if (wave >= 4 && i % 6 === 2) return "drone";
+    if (wave >= 2 && i % 4 === 1) return "trooper";
+    return "runner";
+  });
+}
+
+const defaultConfig: Config = { seed: "EMBER-17", biome: "meadow", route: "winding", difficulty: "standard" };
+
+export default function Game() {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const stateRef = useRef({ towers: [] as Tower[], enemies: [] as Enemy[], shots: [] as Shot[], path: makePath(defaultConfig), credits: 260, lives: 20, wave: 0, spawning: [] as EnemyKind[], spawnTimer: 0, running: false, paused: false, speed: 1, time: 0, nextId: 1 });
+  const [config, setConfig] = useState(defaultConfig);
+  const [started, setStarted] = useState(false);
+  const [selected, setSelected] = useState<TowerKind>("kinetic");
+  const [wave, setWave] = useState(0);
+  const [credits, setCredits] = useState(260);
+  const [lives, setLives] = useState(20);
+  const [paused, setPaused] = useState(false);
+  const [speed, setSpeed] = useState(1);
+  const [toast, setToast] = useState("Select a tower, then tap open ground");
+  const [gameOver, setGameOver] = useState(false);
+  const [best, setBest] = useState(0);
+
+  useEffect(() => {
+    setBest(Number(localStorage.getItem("holdfast-best") || 0));
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+  }, []);
+
+  const sync = useCallback(() => {
+    const s = stateRef.current;
+    setWave(s.wave); setCredits(Math.floor(s.credits)); setLives(s.lives); setPaused(s.paused); setSpeed(s.speed);
+  }, []);
+
+  const reset = useCallback((newConfig = config) => {
+    stateRef.current = { towers: [], enemies: [], shots: [], path: makePath(newConfig), credits: newConfig.difficulty === "relaxed" ? 330 : newConfig.difficulty === "brutal" ? 215 : 260, lives: newConfig.difficulty === "relaxed" ? 25 : newConfig.difficulty === "brutal" ? 14 : 20, wave: 0, spawning: [], spawnTimer: 0, running: false, paused: false, speed: 1, time: 0, nextId: 1 };
+    setGameOver(false); setStarted(true); setToast("Build your opening defence, then deploy wave 1"); sync();
+  }, [config, sync]);
+
+  const startWave = useCallback(() => {
+    const s = stateRef.current;
+    if (s.running || s.paused || gameOver) return;
+    s.wave += 1;
+    s.spawning = waveMix(s.wave);
+    s.spawnTimer = 0;
+    s.running = true;
+    setToast(s.wave % 5 === 0 ? "Armoured assault incoming" : `Wave ${s.wave} deployed`);
+    sync();
+  }, [gameOver, sync]);
+
+  const togglePause = () => { stateRef.current.paused = !stateRef.current.paused; sync(); };
+  const cycleSpeed = () => { stateRef.current.speed = stateRef.current.speed === 1 ? 2 : stateRef.current.speed === 2 ? 3 : 1; sync(); };
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    let raf = 0;
+    let last = performance.now();
+
+    const draw = () => {
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const rect = canvas.getBoundingClientRect();
+      if (canvas.width !== Math.round(rect.width * dpr) || canvas.height !== Math.round(rect.height * dpr)) {
+        canvas.width = Math.round(rect.width * dpr); canvas.height = Math.round(rect.height * dpr);
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const w = rect.width, h = rect.height, cell = Math.min(w / COLS, h / ROWS);
+      const ox = (w - COLS * cell) / 2, oy = (h - ROWS * cell) / 2;
+      const palette = config.biome === "desert" ? ["#352f26", "#40382b", "#806b49"] : config.biome === "tundra" ? ["#263640", "#2d424c", "#617886"] : ["#20372f", "#29473a", "#60755b"];
+      ctx.clearRect(0, 0, w, h); ctx.fillStyle = palette[0]; ctx.fillRect(0, 0, w, h);
+      for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
+        ctx.fillStyle = (x + y) % 2 ? palette[0] : palette[1];
+        ctx.fillRect(ox + x * cell + 0.5, oy + y * cell + 0.5, cell - 1, cell - 1);
+      }
+      const path = stateRef.current.path;
+      ctx.lineJoin = "round"; ctx.lineCap = "round";
+      ctx.beginPath(); path.forEach((p, i) => { const px = ox + (p.x + 0.5) * cell, py = oy + (p.y + 0.5) * cell; i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
+      ctx.strokeStyle = "rgba(8,14,17,.36)"; ctx.lineWidth = cell * 0.92; ctx.stroke();
+      ctx.strokeStyle = palette[2]; ctx.lineWidth = cell * 0.68; ctx.stroke();
+      ctx.setLineDash([cell * .15, cell * .28]); ctx.strokeStyle = "rgba(240,225,171,.24)"; ctx.lineWidth = 2; ctx.stroke(); ctx.setLineDash([]);
+
+      const toPx = (p: Point) => ({ x: ox + (p.x + .5) * cell, y: oy + (p.y + .5) * cell });
+      for (const tower of stateRef.current.towers) {
+        const p = toPx(tower); const data = TOWERS[tower.kind];
+        ctx.beginPath(); ctx.arc(p.x, p.y, cell * .34, 0, TAU); ctx.fillStyle = "#10191d"; ctx.fill();
+        ctx.lineWidth = 2; ctx.strokeStyle = data.color; ctx.stroke();
+        ctx.beginPath(); ctx.arc(p.x, p.y, cell * .18, 0, TAU); ctx.fillStyle = data.color; ctx.fill();
+        ctx.fillStyle = "#091014"; ctx.font = `700 ${Math.max(8, cell * .18)}px monospace`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(data.short[0], p.x, p.y + 1);
+      }
+      for (const enemy of stateRef.current.enemies) {
+        const pos = toPx(pointOnPath(path, enemy.progress)); const data = ENEMIES[enemy.kind];
+        ctx.save(); ctx.translate(pos.x, pos.y);
+        if (enemy.kind === "tank") { ctx.fillStyle = data.color; ctx.fillRect(-cell*.3,-cell*.22,cell*.6,cell*.44); ctx.fillStyle="#253038";ctx.fillRect(-cell*.1,-cell*.3,cell*.38,cell*.18); }
+        else if (enemy.kind === "drone") { ctx.rotate(Math.PI/4); ctx.fillStyle=data.color;ctx.fillRect(-cell*.22,-cell*.22,cell*.44,cell*.44);ctx.rotate(-Math.PI/4);ctx.fillStyle="#151d24";ctx.fillRect(-cell*.05,-cell*.32,cell*.1,cell*.64); }
+        else { ctx.beginPath();ctx.arc(0,0,cell*(enemy.kind==="runner"?.2:.25),0,TAU);ctx.fillStyle=data.color;ctx.fill();ctx.strokeStyle="#10181c";ctx.lineWidth=2;ctx.stroke(); }
+        ctx.restore();
+        ctx.fillStyle = "rgba(5,8,10,.65)"; ctx.fillRect(pos.x-cell*.3,pos.y-cell*.39,cell*.6,4);
+        ctx.fillStyle = enemy.burnUntil > stateRef.current.time ? "#ff7657" : "#71e2a6"; ctx.fillRect(pos.x-cell*.3,pos.y-cell*.39,cell*.6*Math.max(0,enemy.hp/enemy.maxHp),4);
+      }
+      for (const shot of stateRef.current.shots) {
+        const a=toPx(shot.from), b=toPx(shot.to); ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.strokeStyle=TOWERS[shot.kind].color;ctx.globalAlpha=Math.min(1,shot.life*8);ctx.lineWidth=shot.kind==="arc"?3:2;ctx.stroke();ctx.globalAlpha=1;
+      }
+      if (!started) { ctx.fillStyle="rgba(7,11,13,.58)";ctx.fillRect(0,0,w,h); }
+    };
+
+    const tick = (now: number) => {
+      const realDt = Math.min(.04, (now-last)/1000); last=now;
+      const s=stateRef.current; const dt=realDt*s.speed;
+      if (started && !s.paused && !gameOver) {
+        s.time += dt;
+        if (s.spawning.length) { s.spawnTimer-=dt; if(s.spawnTimer<=0){ const kind=s.spawning.shift()!; const diff=config.difficulty==="relaxed"?.82:config.difficulty==="brutal"?1.25:1; const hp=ENEMIES[kind].baseHp*(1+Math.pow(s.wave,1.12)*.16)*diff; s.enemies.push({id:s.nextId++,kind,hp,maxHp:hp,speed:ENEMIES[kind].speed,progress:0,slowUntil:0,burnUntil:0,burnTick:0});s.spawnTimer=Math.max(.2,.82-s.wave*.018); } }
+        for(const enemy of s.enemies){
+          const slow=enemy.slowUntil>s.time?.5:1; enemy.progress += dt*enemy.speed*slow/(21+Math.abs(s.path.length-COLS));
+          if(enemy.burnUntil>s.time && enemy.burnTick<=s.time){enemy.hp-=5;enemy.burnTick=s.time+.3;}
+        }
+        for(const tower of s.towers){
+          tower.cooldown-=dt; if(tower.cooldown>0) continue;
+          const tpos={x:tower.x,y:tower.y}; let target:Enemy|undefined; let bestProgress=-1;
+          for(const enemy of s.enemies){const ep=pointOnPath(s.path,enemy.progress);if(Math.hypot(ep.x-tpos.x,ep.y-tpos.y)<=TOWERS[tower.kind].range && enemy.progress>bestProgress){target=enemy;bestProgress=enemy.progress;}}
+          if(target){const ep=pointOnPath(s.path,target.progress);const data=TOWERS[tower.kind];target.hp-=data.damage*(1+(tower.level-1)*.35)*MULTIPLIER[tower.kind][target.kind];if(tower.kind==="cryo")target.slowUntil=s.time+1.8;if(tower.kind==="flame"){target.burnUntil=s.time+2.1;target.burnTick=s.time+.25;}s.shots.push({id:s.nextId++,from:tpos,to:ep,kind:tower.kind,life:.16});tower.cooldown=data.rate;}
+        }
+        s.shots.forEach(x=>x.life-=dt);s.shots=s.shots.filter(x=>x.life>0);
+        const escaped=s.enemies.filter(x=>x.progress>=1); if(escaped.length){s.lives-=escaped.reduce((n,e)=>n+(e.kind==="tank"?3:1),0);s.enemies=s.enemies.filter(x=>x.progress<1);sync();}
+        const dead=s.enemies.filter(x=>x.hp<=0); if(dead.length){s.credits+=dead.reduce((n,e)=>n+(e.kind==="tank"?20:e.kind==="drone"?13:9),0);s.enemies=s.enemies.filter(x=>x.hp>0);sync();}
+        if(s.lives<=0){s.lives=0;s.running=false;setGameOver(true);const newBest=Math.max(best,s.wave);setBest(newBest);localStorage.setItem("holdfast-best",String(newBest));sync();}
+        else if(s.running&&!s.spawning.length&&!s.enemies.length){s.running=false;s.credits+=30+Math.floor(s.wave*4);setToast(`Sector held · +${30+Math.floor(s.wave*4)} supply`);sync();}
+      }
+      draw(); raf=requestAnimationFrame(tick);
+    };
+    raf=requestAnimationFrame(tick); return()=>cancelAnimationFrame(raf);
+  },[best,config.biome,config.difficulty,gameOver,started,sync]);
+
+  const placeTower = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    if(!started||gameOver)return; const canvas=canvasRef.current!;const r=canvas.getBoundingClientRect();const cell=Math.min(r.width/COLS,r.height/ROWS);const ox=(r.width-COLS*cell)/2,oy=(r.height-ROWS*cell)/2;const x=Math.floor((event.clientX-r.left-ox)/cell),y=Math.floor((event.clientY-r.top-oy)/cell);if(x<0||x>=COLS||y<0||y>=ROWS)return;
+    const s=stateRef.current;if(distanceToPath(s.path,x,y)<.78){setToast("Keep the supply road clear");return;}const existing=s.towers.find(t=>t.x===x&&t.y===y);if(existing){const cost=Math.floor(TOWERS[existing.kind].cost*.65*existing.level);if(existing.level>=3){setToast("Tower already at maximum level");return;}if(s.credits<cost){setToast(`Need ${cost-s.credits} more supply to upgrade`);return;}s.credits-=cost;existing.level++;setToast(`${TOWERS[existing.kind].name} upgraded to Mk ${existing.level}`);sync();return;}
+    const data=TOWERS[selected];if(s.credits<data.cost){setToast(`Need ${data.cost-s.credits} more supply`);return;}s.credits-=data.cost;s.towers.push({id:s.nextId++,kind:selected,x,y,cooldown:0,level:1});setToast(`${data.name} deployed`);sync();
+  };
+
+  return <main className="app-shell">
+    <header className="topbar">
+      <div className="brand"><span className="brand-mark">H</span><div><strong>HOLDFAST</strong><small>PROCEDURAL DEFENCE</small></div></div>
+      <div className="status-strip"><div><span>WAVE</span><b>{wave || "—"}</b></div><div><span>SUPPLY</span><b>{credits}</b></div><div><span>CORE</span><b className={lives<6?"danger":""}>{lives}</b></div><div className="best"><span>BEST</span><b>{best}</b></div></div>
+      <div className="controls"><button onClick={togglePause} disabled={!started||gameOver} aria-label={paused?"Resume":"Pause"}>{paused?"▶":"Ⅱ"}</button><button onClick={cycleSpeed} disabled={!started||gameOver} aria-label="Game speed">{speed}×</button></div>
+    </header>
+
+    <section className="play-area">
+      <aside className="arsenal">
+        <div className="panel-label">ARSENAL</div>
+        {(Object.keys(TOWERS) as TowerKind[]).map(kind=><button key={kind} className={`tower-card ${selected===kind?"selected":""}`} onClick={()=>setSelected(kind)} style={{"--tower":TOWERS[kind].color} as React.CSSProperties}>
+          <span className="tower-icon">{TOWERS[kind].short}</span><span className="tower-copy"><strong>{TOWERS[kind].name}</strong><small>{TOWERS[kind].note}</small></span><b>{TOWERS[kind].cost}</b>
+        </button>)}
+        <div className="intel"><div className="panel-label">FIELD INTEL</div><p><i className="runner-dot"/> Runners fear ballistic fire</p><p><i className="tank-dot"/> Tanks conduct arc damage</p><p><i className="trooper-dot"/> Troopers burn quickly</p><p><i className="drone-dot"/> Drones resist flame</p></div>
+      </aside>
+
+      <div className="battlefield-wrap">
+        <canvas ref={canvasRef} onPointerDown={placeTower} aria-label="Procedural battlefield. Tap open ground to place the selected tower."/>
+        <div className="map-tag"><span>{config.seed}</span><b>{config.biome} · {config.route}</b></div>
+        <div className="toast" key={toast}>{toast}</div>
+        {!started&&<div className="briefing">
+          <span className="eyebrow">NEW OPERATION</span><h1>Every road is<br/><em>new territory.</em></h1><p>Generate a sector. Read the route. Build for the threat.</p>
+          <div className="config-grid">
+            <label><span>MAP SEED</span><div className="seed-field"><input value={config.seed} maxLength={18} onChange={e=>setConfig({...config,seed:e.target.value.toUpperCase()})}/><button onClick={()=>setConfig({...config,seed:Math.random().toString(36).slice(2,8).toUpperCase()})}>↻</button></div></label>
+            <label><span>BIOME</span><select value={config.biome} onChange={e=>setConfig({...config,biome:e.target.value as Biome})}><option value="meadow">Verdant</option><option value="desert">Badlands</option><option value="tundra">Tundra</option></select></label>
+            <label><span>ROUTE PROFILE</span><select value={config.route} onChange={e=>setConfig({...config,route:e.target.value as Config["route"]})}><option value="gentle">Gentle</option><option value="winding">Winding</option><option value="chaotic">Chaotic</option></select></label>
+            <label><span>THREAT</span><select value={config.difficulty} onChange={e=>setConfig({...config,difficulty:e.target.value as Config["difficulty"]})}><option value="relaxed">Relaxed</option><option value="standard">Standard</option><option value="brutal">Brutal</option></select></label>
+          </div><button className="primary" onClick={()=>reset()}>GENERATE SECTOR <span>→</span></button>
+        </div>}
+        {gameOver&&<div className="briefing gameover"><span className="eyebrow">SECTOR LOST</span><h1>You held for<br/><em>{wave} waves.</em></h1><p>The enemy adapted. Reconfigure and return stronger.</p><div className="gameover-actions"><button className="primary" onClick={()=>reset()}>RETRY SECTOR</button><button className="secondary" onClick={()=>setStarted(false)}>NEW MAP</button></div></div>}
+      </div>
+    </section>
+
+    <footer className="command-bar"><div className="mission"><span className={`pulse ${stateRef.current.running?"live":""}`}/><div><small>{stateRef.current.running?"IN CONTACT":wave?"SECTOR SECURED":"AWAITING DEPLOYMENT"}</small><strong>{stateRef.current.running?`${stateRef.current.enemies.length + stateRef.current.spawning.length} hostiles tracked`:wave?"Prepare for the next assault":"Build towers before launching"}</strong></div></div><button className="wave-button" onClick={startWave} disabled={!started||stateRef.current.running||gameOver}>{stateRef.current.running?"WAVE ACTIVE":`DEPLOY WAVE ${wave+1}`} <span>→</span></button></footer>
+  </main>;
+}
