@@ -7,9 +7,10 @@
 
 const TOWERS = {
   kinetic: { cost: 65, damage: 18, range: 2.65, rate: .55, unlock: 0 },
-  flame: { cost: 90, damage: 12, range: 1.85, rate: .35, unlock: 1 },
+  flame: { cost: 90, damage: 8, range: 1.85, rate: .35, unlock: 1 },
   cryo: { cost: 85, damage: 7, range: 2.2, rate: .75, unlock: 2 },
   arc: { cost: 110, damage: 30, range: 2.35, rate: 1, unlock: 3 },
+  sniper: { cost: 150, damage: 95, range: 5.4, rate: 1.8, unlock: 4 },
 };
 const ENEMIES = {
   runner: { hp: 42, speed: 1.42, reward: 9, lives: 1, unlock: 0 },
@@ -22,6 +23,7 @@ const MULT = {
   flame: { runner: 1.1, trooper: 1.5, tank: .55, drone: .35 },
   cryo: { runner: .85, trooper: .8, tank: .7, drone: 1.25 },
   arc: { runner: .8, trooper: .85, tank: 1.65, drone: 1.3 },
+  sniper: { runner: .9, trooper: 1.15, tank: 1.3, drone: .75 },
 };
 
 function hashSeed(value) {
@@ -96,7 +98,7 @@ function simulateSector({ sector, seed, strategy, startingSupply, sectorSupply, 
       const tower = TOWERS[kind];
       const weightedMultiplier = composition.reduce((sum, enemy) => sum + MULT[kind][enemy], 0) / composition.length;
       const engagement = spawnSpan + (tower.range * 2.1 / averageSpeed);
-      const statusUtility = kind === "cryo" ? 1.22 : kind === "flame" ? 1.16 : 1;
+      const statusUtility = kind === "cryo" ? 1.22 : kind === "flame" ? 1.3 : kind === "arc" ? 1.12 : 1;
       damageCapacity += tower.damage / tower.rate * weightedMultiplier * engagement * statusUtility * routeQuality * skill;
     }
     const killFraction = Math.min(1, damageCapacity / totalHp);
