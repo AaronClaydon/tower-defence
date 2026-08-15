@@ -41,6 +41,7 @@ type Shot = {
   life: number;
   maxLife: number;
   field?: boolean;
+  radius?: number;
 };
 
 type Config = {
@@ -58,7 +59,7 @@ const TOWERS: Record<TowerKind, { name: string; short: string; cost: number; dam
   kinetic: { name: "Ballistic", short: "BAL", cost: 65, damage: 18, range: 2.65, rate: 0.55, color: "#f4c95d", note: "Reliable · shreds runners" },
   flame: { name: "Incinerator", short: "FLM", cost: 90, damage: 8, range: 1.85, rate: 0.35, color: "#ff7657", note: "Ignites groups · lingering burn" },
   cryo: { name: "Cryo pulse", short: "CRY", cost: 85, damage: 7, range: 2.2, rate: 0.75, color: "#aab7ff", note: "Slows anything it hits" },
-  arc: { name: "Arc coil", short: "ARC", cost: 110, damage: 30, range: 2.35, rate: 1.0, color: "#6de5ff", note: "Electric field · anti-armour" },
+  arc: { name: "Arc coil", short: "ARC", cost: 110, damage: 30, range: 2.35, rate: 1.0, color: "#6de5ff", note: "Radial pulse · anti-armour" },
   sniper: { name: "Longshot", short: "SNP", cost: 150, damage: 95, range: 5.4, rate: 1.8, color: "#d8e2b0", note: "Extreme range · heavy single hit" },
 };
 
@@ -418,7 +419,7 @@ export default function Game() {
       for (const tower of stateRef.current.towers) {
         const p = toPx(tower); const data = TOWERS[tower.kind];
         ctx.beginPath(); ctx.ellipse(p.x, p.y + cell * .28, cell * .43, cell * .18, 0, 0, TAU); ctx.fillStyle = "rgba(3,7,8,.45)"; ctx.fill();
-        ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(tower.angle);
+        ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(tower.kind === "arc" ? 0 : tower.angle);
         const crop = towerCrop[tower.kind];
         if (tower.kind === "sniper" && sniperArt) {
           ctx.drawImage(sniperArt, -cell * .55, -cell * 1.05, cell * 1.1, cell * 1.42);
@@ -463,11 +464,13 @@ export default function Game() {
         const a=toPx(shot.from), b=toPx(shot.to); const alpha = Math.max(0, shot.life / shot.maxLife);
         if (shot.kind === "flame") {
           const dx=b.x-a.x, dy=b.y-a.y, length=Math.hypot(dx,dy), nx=length? -dy/length:0, ny=length?dx/length:0;
-          for(let i=1;i<=9;i++){const t=i/9,jitter=Math.sin(shot.id*2.7+i*4.1+stateRef.current.time*13)*cell*.09*t;ctx.beginPath();ctx.arc(a.x+dx*t+nx*jitter,a.y+dy*t+ny*jitter,cell*(.045+.085*t)*alpha,0,TAU);ctx.fillStyle=i%3?`rgba(255,103,32,${.72*alpha})`:`rgba(255,226,92,${.88*alpha})`;ctx.fill();}
+          ctx.save();ctx.globalCompositeOperation="lighter";ctx.shadowColor="#ff5d24";ctx.shadowBlur=cell*.28;
+          const flameGlow=ctx.createLinearGradient(a.x,a.y,b.x,b.y);flameGlow.addColorStop(0,`rgba(255,238,135,${.8*alpha})`);flameGlow.addColorStop(.45,`rgba(255,126,35,${.72*alpha})`);flameGlow.addColorStop(1,"rgba(255,55,20,0)");
+          ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.strokeStyle=flameGlow;ctx.lineWidth=cell*.24*alpha;ctx.lineCap="round";ctx.stroke();
+          for(let i=1;i<=18;i++){const t=i/18,jitter=Math.sin(shot.id*2.7+i*4.1+stateRef.current.time*13)*cell*.18*t;const radius=cell*(.07+.16*t)*alpha;ctx.beginPath();ctx.arc(a.x+dx*t+nx*jitter,a.y+dy*t+ny*jitter,radius,0,TAU);ctx.fillStyle=i%3?`rgba(255,92,25,${.62*alpha})`:`rgba(255,225,87,${.82*alpha})`;ctx.fill();if(i%4===0){ctx.beginPath();ctx.arc(a.x+dx*t-nx*jitter*.45,a.y+dy*t-ny*jitter*.45,radius*.48,0,TAU);ctx.fillStyle=`rgba(255,246,184,${.72*alpha})`;ctx.fill();}}
+          ctx.restore();
         } else if (shot.kind === "arc") {
-          const dx=b.x-a.x,dy=b.y-a.y,length=Math.hypot(dx,dy),nx=length?-dy/length:0,ny=length?dx/length:0;
-          ctx.beginPath();ctx.moveTo(a.x,a.y);for(let i=1;i<7;i++){const t=i/7,jitter=Math.sin(shot.id*5.3+i*8.7+stateRef.current.time*30)*cell*.13;ctx.lineTo(a.x+dx*t+nx*jitter,a.y+dy*t+ny*jitter);}ctx.lineTo(b.x,b.y);ctx.strokeStyle=`rgba(111,229,255,${alpha})`;ctx.lineWidth=2.4;ctx.shadowColor="#6de5ff";ctx.shadowBlur=8;ctx.stroke();ctx.shadowBlur=0;
-          if(shot.field){const expand=(1-alpha)*cell*.75;ctx.beginPath();ctx.arc(b.x,b.y,cell*(.45+expand/cell),0,TAU);ctx.strokeStyle=`rgba(109,229,255,${alpha*.75})`;ctx.lineWidth=2;ctx.stroke();ctx.beginPath();ctx.arc(b.x,b.y,cell*(.2+expand/cell*.55),0,TAU);ctx.strokeStyle=`rgba(221,250,255,${alpha*.55})`;ctx.stroke();}
+          if(shot.field){const pulse=1-alpha,radius=(shot.radius??1)*cell,outer=radius*(.72+.28*pulse);ctx.save();ctx.globalCompositeOperation="lighter";const field=ctx.createRadialGradient(b.x,b.y,0,b.x,b.y,outer);field.addColorStop(0,`rgba(215,250,255,${alpha*.24})`);field.addColorStop(.62,`rgba(92,214,255,${alpha*.12})`);field.addColorStop(1,"rgba(65,180,255,0)");ctx.beginPath();ctx.arc(b.x,b.y,outer,0,TAU);ctx.fillStyle=field;ctx.fill();ctx.shadowColor="#6de5ff";ctx.shadowBlur=12;for(let ring=0;ring<3;ring++){ctx.beginPath();ctx.arc(b.x,b.y,radius*(.22+ring*.28+pulse*.14),0,TAU);ctx.strokeStyle=`rgba(${ring===1?220:109},${ring===1?250:229},255,${alpha*(.72-ring*.14)})`;ctx.lineWidth=ring===2?2.5:1.5;ctx.stroke();}for(let i=0;i<12;i++){const angle=i/12*TAU+shot.id*.37+stateRef.current.time*5*(i%2?1:-1),inner=radius*(.3+(i%3)*.13),spark=radius*(.08+.03*(i%2));ctx.beginPath();ctx.arc(b.x+Math.cos(angle)*inner,b.y+Math.sin(angle)*inner,spark,angle-.18,angle+.18);ctx.strokeStyle=`rgba(205,248,255,${alpha*.65})`;ctx.lineWidth=1.4;ctx.stroke();}ctx.restore();}
         } else {
           ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.strokeStyle=shot.kind==="sniper"?`rgba(245,255,220,${alpha})`:TOWERS[shot.kind].color;ctx.globalAlpha=alpha;ctx.lineWidth=shot.kind==="sniper"?1.4:2;ctx.shadowColor=TOWERS[shot.kind].color;ctx.shadowBlur=shot.kind==="sniper"?10:3;ctx.stroke();ctx.shadowBlur=0;ctx.globalAlpha=1;
         }
@@ -488,20 +491,25 @@ export default function Game() {
         }
         for(const tower of s.towers){
           tower.cooldown-=dt;
-          const tpos={x:tower.x,y:tower.y}; let target:Enemy|undefined; let bestProgress=-1;
+          const tpos={x:tower.x,y:tower.y};const data=TOWERS[tower.kind];const levelScale=1+(tower.level-1)*.35;
+          if(tower.kind==="arc"){
+            tower.angle=0;tower.targetId=undefined;if(tower.cooldown>0)continue;
+            const caught=s.enemies.filter(enemy=>{const p=pointOnPath(s.path,enemy.progress);return Math.hypot(p.x-tpos.x,p.y-tpos.y)<=data.range;});
+            if(!caught.length)continue;
+            for(const enemy of caught)enemy.hp-=data.damage*.72*levelScale*MULTIPLIER.arc[enemy.kind];
+            const pulseLife=.52;s.shots.push({id:s.nextId++,from:tpos,to:tpos,kind:"arc",life:pulseLife,maxLife:pulseLife,field:true,radius:data.range});tower.cooldown=data.rate;continue;
+          }
+          let target:Enemy|undefined; let bestProgress=-1;
           for(const enemy of s.enemies){const ep=pointOnPath(s.path,enemy.progress);if(Math.hypot(ep.x-tpos.x,ep.y-tpos.y)<=TOWERS[tower.kind].range && enemy.progress>bestProgress){target=enemy;bestProgress=enemy.progress;}}
           if(!target){tower.targetId=undefined;continue;}
           tower.targetId=target.id;const ep=pointOnPath(s.path,target.progress);const desiredAngle=Math.atan2(ep.y-tower.y,ep.x-tower.x)+Math.PI/2;const turnSpeed=tower.kind==="sniper"?2.4:5.8;tower.angle=turnTowards(tower.angle,desiredAngle,turnSpeed*dt);
           const aimError=Math.abs(Math.atan2(Math.sin(desiredAngle-tower.angle),Math.cos(desiredAngle-tower.angle)));if(tower.cooldown>0||aimError>.26)continue;
-          const data=TOWERS[tower.kind];const levelScale=1+(tower.level-1)*.35;target.hp-=data.damage*levelScale*MULTIPLIER[tower.kind][target.kind];
+          target.hp-=data.damage*levelScale*MULTIPLIER[tower.kind][target.kind];
           if(tower.kind==="cryo")target.slowUntil=s.time+1.8;
           if(tower.kind==="flame"){
             for(const enemy of s.enemies){const p=pointOnPath(s.path,enemy.progress);if(Math.hypot(p.x-ep.x,p.y-ep.y)<=.62){if(enemy!==target)enemy.hp-=3*levelScale;enemy.burnUntil=Math.max(enemy.burnUntil,s.time+1.45);if(enemy.burnTick<=s.time)enemy.burnTick=s.time+.2;}}
           }
-          const shotLife=tower.kind==="arc"?.3:tower.kind==="flame"?.22:tower.kind==="sniper"?.22:.16;s.shots.push({id:s.nextId++,from:tpos,to:ep,kind:tower.kind,life:shotLife,maxLife:shotLife,field:tower.kind==="arc"});
-          if(tower.kind==="arc"){
-            let chained=0;for(const enemy of s.enemies){if(enemy===target||chained>=3)continue;const p=pointOnPath(s.path,enemy.progress);if(Math.hypot(p.x-ep.x,p.y-ep.y)<=1.1){enemy.hp-=data.damage*.35*levelScale*MULTIPLIER.arc[enemy.kind];s.shots.push({id:s.nextId++,from:ep,to:p,kind:"arc",life:.26,maxLife:.26});chained++;}}
-          }
+          const shotLife=tower.kind==="flame"?.3:tower.kind==="sniper"?.22:.16;s.shots.push({id:s.nextId++,from:tpos,to:ep,kind:tower.kind,life:shotLife,maxLife:shotLife});
           tower.cooldown=data.rate;
         }
         s.shots.forEach(x=>x.life-=dt);s.shots=s.shots.filter(x=>x.life>0);

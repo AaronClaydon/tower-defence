@@ -98,7 +98,7 @@ function simulateSector({ sector, seed, strategy, startingSupply, sectorSupply, 
       const tower = TOWERS[kind];
       const weightedMultiplier = composition.reduce((sum, enemy) => sum + MULT[kind][enemy], 0) / composition.length;
       const engagement = spawnSpan + (tower.range * 2.1 / averageSpeed);
-      const statusUtility = kind === "cryo" ? 1.22 : kind === "flame" ? 1.3 : kind === "arc" ? 1.12 : 1;
+      const statusUtility = kind === "cryo" ? 1.22 : kind === "flame" ? 1.3 : kind === "arc" ? 1.2 : 1;
       damageCapacity += tower.damage / tower.rate * weightedMultiplier * engagement * statusUtility * routeQuality * skill;
     }
     const killFraction = Math.min(1, damageCapacity / totalHp);
