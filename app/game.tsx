@@ -546,7 +546,7 @@ export default function Game() {
       <aside className="arsenal">
         <div className="panel-label">ARSENAL</div>
         {(Object.keys(TOWERS) as TowerKind[]).map(kind=>{const locked=started&&sector<TOWER_UNLOCK[kind];return <button key={kind} disabled={locked} className={`tower-card ${selected===kind?"selected":""} ${locked?"locked":""}`} onClick={()=>!locked&&setSelected(kind)} style={{"--tower":TOWERS[kind].color} as React.CSSProperties}>
-          <span className={`tower-icon tower-${kind}`}>{locked&&<small>LOCK</small>}</span><span className="tower-copy"><strong>{TOWERS[kind].name}</strong><small>{locked?`Unlocks in sector ${TOWER_UNLOCK[kind]+1}`:TOWERS[kind].note}</small></span><b>{locked?`S${TOWER_UNLOCK[kind]+1}`:TOWERS[kind].cost}</b>
+          <span className={`tower-icon tower-${kind}`}>{locked&&<small>LOCK</small>}</span><span className="tower-copy"><strong>{TOWERS[kind].name}</strong><small>{locked?`Unlocks in sector ${TOWER_UNLOCK[kind]+1}`:TOWERS[kind].note}</small></span><span className="tower-mobile"><strong>{TOWERS[kind].short}</strong><small>{locked?`S${TOWER_UNLOCK[kind]+1}`:`¤${TOWERS[kind].cost}`}</small></span><b>{locked?`S${TOWER_UNLOCK[kind]+1}`:TOWERS[kind].cost}</b>
         </button>})}
         <div className="intel"><div className="panel-label">KNOWN THREATS</div><p><i className="runner-dot"/> Runners fear ballistic fire</p>{sector>=ENEMY_UNLOCK.trooper&&<p><i className="trooper-dot"/> Troopers burn quickly</p>}{sector>=ENEMY_UNLOCK.drone&&<p><i className="drone-dot"/> Drones resist flame</p>}{sector>=ENEMY_UNLOCK.tank&&<p><i className="tank-dot"/> Tanks conduct arc damage</p>}</div>
       </aside>
