@@ -6,6 +6,9 @@ type Point = { x: number; y: number };
 type TowerKind = "kinetic" | "flame" | "cryo" | "arc" | "sniper";
 type EnemyKind = "runner" | "trooper" | "tank" | "drone";
 type Biome = "meadow" | "desert" | "tundra";
+type SceneryKind = "tree" | "boulder" | "scrub" | "ice" | "wreck";
+
+type Scenery = Point & { kind: SceneryKind; size: number; rotation: number };
 
 type Tower = {
   id: number;
@@ -98,20 +101,27 @@ function mulberry32(seed: number) {
 
 function makePath(config: Config): Point[] {
   const random = mulberry32(hashSeed(config.seed));
-  const amplitude = config.route === "gentle" ? 0.35 : config.route === "winding" ? 0.62 : 0.82;
+  const turns = config.route === "gentle" ? 3 : config.route === "winding" ? 5 : 7;
   const path: Point[] = [];
   let y = 2 + Math.floor(random() * (ROWS - 4));
-  path.push({ x: -0.5, y });
-  for (let x = 0; x < COLS; x++) {
+  path.push({ x: -0.8, y });
+  for (let i = 1; i <= turns; i++) {
+    const x = Math.round(i * COLS / (turns + 1)) - .5;
     path.push({ x, y });
-    if (x < COLS - 1 && random() < amplitude) {
-      const next = Math.max(1, Math.min(ROWS - 2, y + (random() > 0.5 ? 1 : -1)));
-      if (next !== y) path.push({ x: x + 0.48, y: next });
-      y = next;
+    const maxShift = config.route === "gentle" ? 2 : config.route === "winding" ? 3 : 4;
+    let next = y;
+    for (let attempt = 0; attempt < 8 && Math.abs(next - y) < (config.route === "gentle" ? 1 : 2); attempt++) {
+      next = Math.max(1, Math.min(ROWS - 2, y + (random() > .5 ? 1 : -1) * (1 + Math.floor(random() * maxShift))));
     }
+    path.push({ x, y: next });
+    y = next;
   }
-  path.push({ x: COLS - 0.2, y }, { x: COLS + 0.6, y });
+  path.push({ x: COLS - .2, y }, { x: COLS + .45, y });
   return path;
+}
+
+function pathLength(path: Point[]) {
+  return path.slice(1).reduce((total, point, index) => total + Math.hypot(point.x - path[index].x, point.y - path[index].y), 0);
 }
 
 function pointOnPath(path: Point[], progress: number): Point {
@@ -142,6 +152,34 @@ function distanceToPath(path: Point[], x: number, y: number) {
     min = Math.min(min, Math.hypot(x - (a.x + t * dx), y - (a.y + t * dy)));
   }
   return min;
+}
+
+function makeScenery(config: Config, path: Point[], sector: number): Scenery[] {
+  const random = mulberry32(hashSeed(`${config.seed}:scenery`));
+  const kinds: Record<Biome, SceneryKind[]> = {
+    meadow: ["tree", "tree", "boulder", "scrub"],
+    desert: ["boulder", "boulder", "scrub", "wreck"],
+    tundra: ["ice", "ice", "boulder", "wreck"],
+  };
+  const scenery: Scenery[] = [];
+  const target = 9 + Math.min(6, sector);
+  for (let attempt = 0; attempt < 240 && scenery.length < target; attempt++) {
+    const x = Math.floor(random() * COLS), y = Math.floor(random() * ROWS);
+    if (x < 1 || x > COLS - 2 || distanceToPath(path, x, y) < 1.35 || scenery.some(item => Math.hypot(item.x - x, item.y - y) < 1.25)) continue;
+    const choices = kinds[config.biome];
+    scenery.push({ x, y, kind: choices[Math.floor(random() * choices.length)], size: .72 + random() * .38, rotation: random() * TAU });
+  }
+  return scenery;
+}
+
+function mapName(config: Config) {
+  const names: Record<Biome, string[]> = {
+    meadow: ["Greenfall Pass", "Foxglove Reach", "Mosswater Line"],
+    desert: ["Cinder Basin", "Redstone Cut", "Sunscar Route"],
+    tundra: ["Whiteglass Line", "Frostbite Pass", "Ironice Reach"],
+  };
+  const choices = names[config.biome];
+  return choices[hashSeed(config.seed) % choices.length];
 }
 
 function turnTowards(current: number, target: number, amount: number) {
@@ -193,8 +231,9 @@ const defaultConfig: Config = { seed: "EMBER-17", biome: "meadow", route: "windi
 
 export default function Game() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const hoverRef = useRef<Point | null>(null);
   const artworkRef = useRef<{ units?: HTMLImageElement; terrain?: HTMLImageElement; sniper?: HTMLImageElement }>({});
-  const stateRef = useRef({ towers: [] as Tower[], enemies: [] as Enemy[], shots: [] as Shot[], path: makePath(defaultConfig), credits: startingSupply(0), lives: 20, wave: 0, sector: 0, targetWaves: wavesForSector(0), campaignSeed: defaultConfig.seed, spawning: [] as EnemyKind[], spawnTimer: 0, running: false, paused: false, speed: 1, time: 0, nextId: 1 });
+  const stateRef = useRef({ towers: [] as Tower[], enemies: [] as Enemy[], shots: [] as Shot[], path: makePath(defaultConfig), scenery: makeScenery(defaultConfig, makePath(defaultConfig), 0), credits: startingSupply(0), lives: 20, wave: 0, sector: 0, targetWaves: wavesForSector(0), campaignSeed: defaultConfig.seed, spawning: [] as EnemyKind[], spawnTimer: 0, running: false, paused: false, speed: 1, time: 0, nextId: 1 });
   const [config, setConfig] = useState(defaultConfig);
   const [started, setStarted] = useState(false);
   const [selected, setSelected] = useState<TowerKind>("kinetic");
@@ -206,7 +245,6 @@ export default function Game() {
   const [speed, setSpeed] = useState(1);
   const [running, setRunning] = useState(false);
   const [hostiles, setHostiles] = useState(0);
-  const [campaignSeed, setCampaignSeed] = useState(defaultConfig.seed);
   const [toast, setToast] = useState("Select a tower, then tap open ground");
   const [gameOver, setGameOver] = useState(false);
   const [sectorComplete, setSectorComplete] = useState(false);
@@ -236,12 +274,13 @@ export default function Game() {
 
   const sync = useCallback(() => {
     const s = stateRef.current;
-    setWave(s.wave); setSector(s.sector); setCredits(Math.floor(s.credits)); setLives(s.lives); setPaused(s.paused); setSpeed(s.speed); setRunning(s.running); setHostiles(s.enemies.length + s.spawning.length); setCampaignSeed(s.campaignSeed);
+    setWave(s.wave); setSector(s.sector); setCredits(Math.floor(s.credits)); setLives(s.lives); setPaused(s.paused); setSpeed(s.speed); setRunning(s.running); setHostiles(s.enemies.length + s.spawning.length);
   }, []);
 
   const buildSector = useCallback((campaignSeed: string, nextSector: number) => {
     const sectorConfig = configForSector(campaignSeed, nextSector);
-    stateRef.current = { towers: [], enemies: [], shots: [], path: makePath(sectorConfig), credits: startingSupply(nextSector), lives: 20, wave: 0, sector: nextSector, targetWaves: wavesForSector(nextSector), campaignSeed, spawning: [], spawnTimer: 0, running: false, paused: false, speed: 1, time: 0, nextId: 1 };
+    const path = makePath(sectorConfig);
+    stateRef.current = { towers: [], enemies: [], shots: [], path, scenery: makeScenery(sectorConfig, path, nextSector), credits: startingSupply(nextSector), lives: 20, wave: 0, sector: nextSector, targetWaves: wavesForSector(nextSector), campaignSeed, spawning: [], spawnTimer: 0, running: false, paused: false, speed: 1, time: 0, nextId: 1 };
     setConfig(sectorConfig);
     const save = { campaignSeed, sector: nextSector };
     localStorage.setItem("holdfast-campaign", JSON.stringify(save));
@@ -320,6 +359,54 @@ export default function Game() {
       ctx.setLineDash([cell * .13, cell * .32]); ctx.strokeStyle = "rgba(244,230,188,.27)"; ctx.lineWidth = 2; ctx.stroke(); ctx.setLineDash([]);
 
       const toPx = (p: Point) => ({ x: ox + (p.x + .5) * cell, y: oy + (p.y + .5) * cell });
+      ctx.strokeStyle = "rgba(222,240,225,.12)"; ctx.lineWidth = 1; ctx.strokeRect(ox + .5, oy + .5, COLS * cell - 1, ROWS * cell - 1);
+      for (let i = 1; i < path.length - 1; i++) {
+        const prev = path[i - 1], point = path[i], next = path[i + 1];
+        if ((prev.x === point.x) !== (point.x === next.x)) {
+          const p = toPx(point); ctx.beginPath(); ctx.arc(p.x, p.y, cell * .12, 0, TAU); ctx.fillStyle = "rgba(246,220,132,.58)"; ctx.fill();
+          ctx.beginPath(); ctx.arc(p.x, p.y, cell * .055, 0, TAU); ctx.fillStyle = "rgba(34,39,35,.82)"; ctx.fill();
+        }
+      }
+
+      const scenery = stateRef.current.scenery;
+      for (const item of scenery) {
+        const p = toPx(item); ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(item.rotation); ctx.scale(item.size, item.size);
+        ctx.beginPath(); ctx.ellipse(cell * .08, cell * .25, cell * .34, cell * .16, 0, 0, TAU); ctx.fillStyle = "rgba(3,7,8,.4)"; ctx.fill();
+        if (item.kind === "tree") {
+          ctx.fillStyle = "#443c2d"; ctx.fillRect(-cell*.07,-cell*.08,cell*.14,cell*.38);
+          for(const [x,y,r,c] of [[-.16,-.08,.24,"#183c2c"],[.14,-.1,.22,"#24533b"],[0,-.28,.27,"#2f6746"]] as const){ctx.beginPath();ctx.arc(cell*x,cell*y,cell*r,0,TAU);ctx.fillStyle=c;ctx.fill();}
+        } else if (item.kind === "boulder") {
+          ctx.beginPath();for(let i=0;i<7;i++){const angle=i/7*TAU,r=cell*(.25+(i%2)*.065);const x=Math.cos(angle)*r,y=Math.sin(angle)*r*.78;if(i)ctx.lineTo(x,y);else ctx.moveTo(x,y);}ctx.closePath();ctx.fillStyle=config.biome==="desert"?"#795c42":"#58666a";ctx.fill();ctx.strokeStyle="rgba(230,238,225,.22)";ctx.lineWidth=1.5;ctx.stroke();
+        } else if (item.kind === "scrub") {
+          ctx.strokeStyle=config.biome==="desert"?"#8e774c":"#476745";ctx.lineWidth=Math.max(1.5,cell*.045);for(let i=0;i<7;i++){ctx.beginPath();ctx.moveTo(0,cell*.18);ctx.lineTo(Math.sin(i*2.2)*cell*.27,-cell*(.05+(i%3)*.13));ctx.stroke();}
+        } else if (item.kind === "ice") {
+          ctx.beginPath();ctx.moveTo(0,-cell*.42);ctx.lineTo(cell*.18,-cell*.05);ctx.lineTo(cell*.12,cell*.28);ctx.lineTo(-cell*.16,cell*.3);ctx.lineTo(-cell*.22,-cell*.06);ctx.closePath();ctx.fillStyle="rgba(159,218,232,.72)";ctx.fill();ctx.strokeStyle="rgba(226,250,255,.7)";ctx.stroke();
+        } else {
+          ctx.fillStyle="#343c3a";ctx.fillRect(-cell*.34,-cell*.19,cell*.68,cell*.38);ctx.fillStyle="#ab6841";ctx.fillRect(-cell*.25,-cell*.12,cell*.22,cell*.24);ctx.strokeStyle="#1b2221";ctx.lineWidth=2;ctx.strokeRect(-cell*.34,-cell*.19,cell*.68,cell*.38);
+        }
+        ctx.restore();
+      }
+
+      const isBlocked = (x: number, y: number) => scenery.some(item => Math.hypot(item.x - x, item.y - y) < .58);
+      if (started && !stateRef.current.running) {
+        for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
+          if (distanceToPath(path, x, y) < .9 || isBlocked(x, y) || stateRef.current.towers.some(t => t.x === x && t.y === y)) continue;
+          const p = toPx({x,y});ctx.beginPath();ctx.arc(p.x,p.y,cell*.08,0,TAU);ctx.fillStyle="rgba(215,240,198,.2)";ctx.fill();ctx.strokeStyle="rgba(215,240,198,.16)";ctx.stroke();
+        }
+      }
+      const hover = hoverRef.current;
+      if (started && hover && hover.x >= 0 && hover.x < COLS && hover.y >= 0 && hover.y < ROWS) {
+        const existing = stateRef.current.towers.find(t => t.x === hover.x && t.y === hover.y); const kind = existing?.kind || selected; const p = toPx(hover);
+        const valid = !!existing || (distanceToPath(path, hover.x, hover.y) >= .78 && !isBlocked(hover.x, hover.y));
+        ctx.beginPath();ctx.arc(p.x,p.y,TOWERS[kind].range*cell,0,TAU);ctx.fillStyle=valid?"rgba(214,242,92,.055)":"rgba(255,118,87,.045)";ctx.fill();ctx.strokeStyle=valid?"rgba(214,242,92,.32)":"rgba(255,118,87,.35)";ctx.setLineDash([5,5]);ctx.stroke();ctx.setLineDash([]);
+        ctx.beginPath();ctx.arc(p.x,p.y,cell*.4,0,TAU);ctx.fillStyle=valid?"rgba(214,242,92,.13)":"rgba(255,118,87,.15)";ctx.fill();ctx.strokeStyle=valid?"rgba(214,242,92,.72)":"rgba(255,118,87,.72)";ctx.stroke();
+      }
+
+      const spawn = toPx({x:0,y:path[0].y}), core = toPx({x:COLS-1,y:path[path.length-1].y});
+      for (const [p, color, label] of [[spawn,"#ff7657","IN"],[core,"#d6f25c","CORE"]] as const) {
+        ctx.beginPath();ctx.arc(p.x,p.y,cell*.43,0,TAU);ctx.fillStyle="rgba(9,15,17,.88)";ctx.fill();ctx.strokeStyle=color;ctx.lineWidth=2;ctx.stroke();ctx.beginPath();ctx.arc(p.x,p.y,cell*.29,0,TAU);ctx.strokeStyle=`${color}88`;ctx.stroke();ctx.fillStyle=color;ctx.font=`800 ${Math.max(7,cell*.14)}px monospace`;ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(label,p.x,p.y+1);
+      }
+
       const units = artworkRef.current.units;
       const sniperArt = artworkRef.current.sniper;
       const towerCrop: Partial<Record<TowerKind, [number, number, number, number]>> = {
@@ -385,6 +472,7 @@ export default function Game() {
           ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.strokeStyle=shot.kind==="sniper"?`rgba(245,255,220,${alpha})`:TOWERS[shot.kind].color;ctx.globalAlpha=alpha;ctx.lineWidth=shot.kind==="sniper"?1.4:2;ctx.shadowColor=TOWERS[shot.kind].color;ctx.shadowBlur=shot.kind==="sniper"?10:3;ctx.stroke();ctx.shadowBlur=0;ctx.globalAlpha=1;
         }
       }
+      const vignette=ctx.createRadialGradient(w*.5,h*.48,Math.min(w,h)*.18,w*.5,h*.48,Math.max(w,h)*.72);vignette.addColorStop(0,"rgba(4,8,9,0)");vignette.addColorStop(1,"rgba(4,8,9,.42)");ctx.fillStyle=vignette;ctx.fillRect(0,0,w,h);
       if (!started) { ctx.fillStyle="rgba(7,11,13,.58)";ctx.fillRect(0,0,w,h); }
     };
 
@@ -395,7 +483,7 @@ export default function Game() {
         s.time += dt;
         if (s.spawning.length) { s.spawnTimer-=dt; if(s.spawnTimer<=0){ const kind=s.spawning.shift()!; const diff=config.difficulty==="relaxed"?.82:config.difficulty==="brutal"?1.25:1; const hpScale=(1+Math.pow(s.wave+s.sector*.5,1.12)*.16)*(1+s.sector*.06)*(1+Math.max(0,s.sector-3)*.03); const hp=ENEMIES[kind].baseHp*hpScale*diff; s.enemies.push({id:s.nextId++,kind,hp,maxHp:hp,speed:ENEMIES[kind].speed*(1+Math.min(.22,s.sector*.015)),progress:0,slowUntil:0,burnUntil:0,burnTick:0});s.spawnTimer=Math.max(.2,.82-(s.wave+s.sector)*.018); } }
         for(const enemy of s.enemies){
-          const slow=enemy.slowUntil>s.time?.5:1; enemy.progress += dt*enemy.speed*slow/(21+Math.abs(s.path.length-COLS));
+          const routeLength=pathLength(s.path),travelScale=20+Math.max(0,routeLength-19.25)*.35;const slow=enemy.slowUntil>s.time?.5:1; enemy.progress += dt*enemy.speed*slow/travelScale;
           if(enemy.burnUntil>s.time && enemy.burnTick<=s.time){enemy.hp-=4;enemy.burnTick=s.time+.32;}
         }
         for(const tower of s.towers){
@@ -425,11 +513,17 @@ export default function Game() {
       draw(); raf=requestAnimationFrame(tick);
     };
     raf=requestAnimationFrame(tick); return()=>cancelAnimationFrame(raf);
-  },[best,config.biome,config.difficulty,config.seed,gameOver,sectorComplete,started,sync]);
+  },[best,config.biome,config.difficulty,config.seed,gameOver,sectorComplete,selected,started,sync]);
 
+  const pointerCell = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas=canvasRef.current!;const r=canvas.getBoundingClientRect();const cell=Math.min(r.width/COLS,r.height/ROWS);const ox=(r.width-COLS*cell)/2,oy=(r.height-ROWS*cell)/2;
+    return {x:Math.floor((event.clientX-r.left-ox)/cell),y:Math.floor((event.clientY-r.top-oy)/cell)};
+  };
+  const trackPointer = (event: React.PointerEvent<HTMLCanvasElement>) => { hoverRef.current=pointerCell(event); };
   const placeTower = (event: React.PointerEvent<HTMLCanvasElement>) => {
-    if(!started||gameOver||sectorComplete)return; const canvas=canvasRef.current!;const r=canvas.getBoundingClientRect();const cell=Math.min(r.width/COLS,r.height/ROWS);const ox=(r.width-COLS*cell)/2,oy=(r.height-ROWS*cell)/2;const x=Math.floor((event.clientX-r.left-ox)/cell),y=Math.floor((event.clientY-r.top-oy)/cell);if(x<0||x>=COLS||y<0||y>=ROWS)return;
+    if(!started||gameOver||sectorComplete)return; const {x,y}=pointerCell(event);if(x<0||x>=COLS||y<0||y>=ROWS)return;
     const s=stateRef.current;if(distanceToPath(s.path,x,y)<.78){setToast("Keep the supply road clear");return;}const existing=s.towers.find(t=>t.x===x&&t.y===y);if(existing){const cost=Math.floor(TOWERS[existing.kind].cost*.65*existing.level);if(existing.level>=3){setToast("Tower already at maximum level");return;}if(s.credits<cost){setToast(`Need ${cost-s.credits} more supply to upgrade`);return;}s.credits-=cost;existing.level++;setToast(`${TOWERS[existing.kind].name} upgraded to Mk ${existing.level}`);sync();return;}
+    if(s.scenery.some(item=>Math.hypot(item.x-x,item.y-y)<.58)){setToast("Terrain blocks construction here");return;}
     const data=TOWERS[selected];if(s.credits<data.cost){setToast(`Need ${data.cost-s.credits} more supply`);return;}s.credits-=data.cost;s.towers.push({id:s.nextId++,kind:selected,x,y,cooldown:0,level:1,angle:0});setToast(`${data.name} deployed`);sync();
   };
 
@@ -450,8 +544,8 @@ export default function Game() {
       </aside>
 
       <div className="battlefield-wrap">
-        <canvas ref={canvasRef} onPointerDown={placeTower} aria-label="Procedural battlefield. Tap open ground to place the selected tower."/>
-        <div className="map-tag"><span>{started?`${campaignSeed}-${sector+1}`:config.seed}</span><b>{config.biome} · {config.route}</b></div>
+        <canvas ref={canvasRef} onPointerMove={trackPointer} onPointerLeave={()=>{hoverRef.current=null;}} onPointerDown={placeTower} aria-label="Procedural battlefield. Tap open ground to place the selected tower."/>
+        <div className="map-tag"><span>{started?mapName(config):"UNMAPPED TERRITORY"}</span><b>{config.biome} · {config.route}</b><strong>{started?`THREAT ${String(sector+1).padStart(2,"0")}`:config.seed}</strong></div>
         <div className="toast" key={toast}>{toast}</div>
         {!started&&<div className="briefing">
           <span className="eyebrow">{savedRun?"OPERATION IN PROGRESS":"NEW OPERATION"}</span><h1>{savedRun?<>The road<br/><em>remembers.</em></>:<>Every road is<br/><em>new territory.</em></>}</h1><p>{savedRun?`Your ${savedRun.campaignSeed} campaign is saved at Sector ${savedRun.sector+1}.` : "Each campaign generates its own biomes, routes, threats, and unlock path. Survive as long as you can."}</p>
