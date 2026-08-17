@@ -58,7 +58,7 @@ const TAU = Math.PI * 2;
 
 const TOWERS: Record<TowerKind, { name: string; short: string; cost: number; damage: number; range: number; rate: number; color: string; note: string }> = {
   kinetic: { name: "Ballistic", short: "BAL", cost: 65, damage: 18, range: 2.65, rate: 0.55, color: "#f4c95d", note: "Reliable · shreds runners" },
-  flame: { name: "Incinerator", short: "FLM", cost: 90, damage: 8, range: 1.85, rate: 0.35, color: "#ff7657", note: "Ignites groups · lingering burn" },
+  flame: { name: "Incinerator", short: "FLM", cost: 90, damage: 8, range: 2.15, rate: 0.35, color: "#ff7657", note: "Ignites groups · lingering burn" },
   cryo: { name: "Cryo pulse", short: "CRY", cost: 85, damage: 7, range: 2.2, rate: 0.75, color: "#aab7ff", note: "Slows anything it hits" },
   arc: { name: "Arc coil", short: "ARC", cost: 110, damage: 30, range: 2.35, rate: 1.0, color: "#6de5ff", note: "Radial pulse · anti-armour" },
   sniper: { name: "Longshot", short: "SNP", cost: 150, damage: 95, range: 5.4, rate: 1.8, color: "#d8e2b0", note: "Extreme range · heavy single hit" },

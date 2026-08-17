@@ -7,7 +7,7 @@
 
 const TOWERS = {
   kinetic: { cost: 65, damage: 18, range: 2.65, rate: .55, unlock: 0 },
-  flame: { cost: 90, damage: 8, range: 1.85, rate: .35, unlock: 1 },
+  flame: { cost: 90, damage: 8, range: 2.15, rate: .35, unlock: 1 },
   cryo: { cost: 85, damage: 7, range: 2.2, rate: .75, unlock: 2 },
   arc: { cost: 110, damage: 30, range: 2.35, rate: 1, unlock: 3 },
   sniper: { cost: 150, damage: 95, range: 5.4, rate: 1.8, unlock: 4 },
