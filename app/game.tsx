@@ -19,6 +19,7 @@ type Tower = {
   level: number;
   angle: number;
   targetId?: number;
+  flameTo?: Point;
 };
 
 type Enemy = {
@@ -419,7 +420,7 @@ export default function Game() {
       for (const tower of stateRef.current.towers) {
         const p = toPx(tower); const data = TOWERS[tower.kind];
         ctx.beginPath(); ctx.ellipse(p.x, p.y + cell * .28, cell * .43, cell * .18, 0, 0, TAU); ctx.fillStyle = "rgba(3,7,8,.45)"; ctx.fill();
-        ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(tower.kind === "arc" ? 0 : tower.angle);
+        ctx.save(); ctx.translate(p.x, p.y); if (tower.kind !== "arc") ctx.rotate(tower.angle);
         const crop = towerCrop[tower.kind];
         if (tower.kind === "sniper" && sniperArt) {
           ctx.drawImage(sniperArt, -cell * .55, -cell * 1.05, cell * 1.1, cell * 1.42);
@@ -460,17 +461,19 @@ export default function Game() {
         ctx.fillStyle = "rgba(5,8,10,.72)"; ctx.fillRect(pos.x-cell*.3,barY,cell*.6,4);
         ctx.fillStyle = enemy.burnUntil > stateRef.current.time ? "#ff7657" : "#71e2a6"; ctx.fillRect(pos.x-cell*.3,barY,cell*.6*Math.max(0,enemy.hp/enemy.maxHp),4);
       }
+      for (const tower of stateRef.current.towers) {
+        if(tower.kind!=="flame"||!tower.flameTo)continue;
+        const a=toPx(tower),b=toPx(tower.flameTo),dx=b.x-a.x,dy=b.y-a.y,length=Math.hypot(dx,dy),nx=length?-dy/length:0,ny=length?dx/length:0;
+        ctx.save();ctx.globalCompositeOperation="lighter";ctx.lineCap="round";ctx.shadowColor="#ff6a20";ctx.shadowBlur=cell*.34;
+        const outer=ctx.createLinearGradient(a.x,a.y,b.x,b.y);outer.addColorStop(0,"rgba(255,239,145,.86)");outer.addColorStop(.45,"rgba(255,121,29,.76)");outer.addColorStop(1,"rgba(255,54,14,.08)");ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.strokeStyle=outer;ctx.lineWidth=cell*.34;ctx.stroke();
+        ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.strokeStyle="rgba(255,236,112,.72)";ctx.lineWidth=cell*.13;ctx.stroke();
+        for(let i=0;i<26;i++){const t=(i/26+stateRef.current.time*1.9)%1,jitter=Math.sin(tower.id*1.7+i*3.9+stateRef.current.time*12)*cell*.2*t,radius=cell*(.075+.17*t),fade=.5+.5*Math.sin(Math.PI*t);ctx.beginPath();ctx.arc(a.x+dx*t+nx*jitter,a.y+dy*t+ny*jitter,radius,0,TAU);ctx.fillStyle=i%4?`rgba(255,83,20,${.5*fade})`:`rgba(255,229,91,${.76*fade})`;ctx.fill();}
+        ctx.restore();
+      }
       for (const shot of stateRef.current.shots) {
         const a=toPx(shot.from), b=toPx(shot.to); const alpha = Math.max(0, shot.life / shot.maxLife);
-        if (shot.kind === "flame") {
-          const dx=b.x-a.x, dy=b.y-a.y, length=Math.hypot(dx,dy), nx=length? -dy/length:0, ny=length?dx/length:0;
-          ctx.save();ctx.globalCompositeOperation="lighter";ctx.shadowColor="#ff5d24";ctx.shadowBlur=cell*.28;
-          const flameGlow=ctx.createLinearGradient(a.x,a.y,b.x,b.y);flameGlow.addColorStop(0,`rgba(255,238,135,${.8*alpha})`);flameGlow.addColorStop(.45,`rgba(255,126,35,${.72*alpha})`);flameGlow.addColorStop(1,"rgba(255,55,20,0)");
-          ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.strokeStyle=flameGlow;ctx.lineWidth=cell*.24*alpha;ctx.lineCap="round";ctx.stroke();
-          for(let i=1;i<=18;i++){const t=i/18,jitter=Math.sin(shot.id*2.7+i*4.1+stateRef.current.time*13)*cell*.18*t;const radius=cell*(.07+.16*t)*alpha;ctx.beginPath();ctx.arc(a.x+dx*t+nx*jitter,a.y+dy*t+ny*jitter,radius,0,TAU);ctx.fillStyle=i%3?`rgba(255,92,25,${.62*alpha})`:`rgba(255,225,87,${.82*alpha})`;ctx.fill();if(i%4===0){ctx.beginPath();ctx.arc(a.x+dx*t-nx*jitter*.45,a.y+dy*t-ny*jitter*.45,radius*.48,0,TAU);ctx.fillStyle=`rgba(255,246,184,${.72*alpha})`;ctx.fill();}}
-          ctx.restore();
-        } else if (shot.kind === "arc") {
-          if(shot.field){const pulse=1-alpha,radius=(shot.radius??1)*cell,outer=radius*(.72+.28*pulse);ctx.save();ctx.globalCompositeOperation="lighter";const field=ctx.createRadialGradient(b.x,b.y,0,b.x,b.y,outer);field.addColorStop(0,`rgba(215,250,255,${alpha*.24})`);field.addColorStop(.62,`rgba(92,214,255,${alpha*.12})`);field.addColorStop(1,"rgba(65,180,255,0)");ctx.beginPath();ctx.arc(b.x,b.y,outer,0,TAU);ctx.fillStyle=field;ctx.fill();ctx.shadowColor="#6de5ff";ctx.shadowBlur=12;for(let ring=0;ring<3;ring++){ctx.beginPath();ctx.arc(b.x,b.y,radius*(.22+ring*.28+pulse*.14),0,TAU);ctx.strokeStyle=`rgba(${ring===1?220:109},${ring===1?250:229},255,${alpha*(.72-ring*.14)})`;ctx.lineWidth=ring===2?2.5:1.5;ctx.stroke();}for(let i=0;i<12;i++){const angle=i/12*TAU+shot.id*.37+stateRef.current.time*5*(i%2?1:-1),inner=radius*(.3+(i%3)*.13),spark=radius*(.08+.03*(i%2));ctx.beginPath();ctx.arc(b.x+Math.cos(angle)*inner,b.y+Math.sin(angle)*inner,spark,angle-.18,angle+.18);ctx.strokeStyle=`rgba(205,248,255,${alpha*.65})`;ctx.lineWidth=1.4;ctx.stroke();}ctx.restore();}
+        if (shot.kind === "arc") {
+          if(shot.field){const pulse=1-alpha,radius=(shot.radius??1)*cell,outer=radius*(.72+.28*pulse);ctx.save();ctx.globalCompositeOperation="lighter";const field=ctx.createRadialGradient(b.x,b.y,0,b.x,b.y,outer);field.addColorStop(0,`rgba(215,250,255,${alpha*.24})`);field.addColorStop(.62,`rgba(92,214,255,${alpha*.12})`);field.addColorStop(1,"rgba(65,180,255,0)");ctx.beginPath();ctx.arc(b.x,b.y,outer,0,TAU);ctx.fillStyle=field;ctx.fill();ctx.shadowColor="#6de5ff";ctx.shadowBlur=12;for(let ring=0;ring<3;ring++){ctx.beginPath();ctx.arc(b.x,b.y,radius*(.22+ring*.28+pulse*.14),0,TAU);ctx.strokeStyle=`rgba(${ring===1?220:109},${ring===1?250:229},255,${alpha*(.72-ring*.14)})`;ctx.lineWidth=ring===2?2.5:1.5;ctx.stroke();}for(let i=0;i<12;i++){const angle=i/12*TAU+shot.id*.37,inner=radius*(.3+(i%3)*.13),spark=radius*(.08+.03*(i%2)),flicker=.45+.25*Math.sin(stateRef.current.time*18+i*2.1);ctx.beginPath();ctx.arc(b.x+Math.cos(angle)*inner,b.y+Math.sin(angle)*inner,spark,angle-.18,angle+.18);ctx.strokeStyle=`rgba(205,248,255,${alpha*flicker})`;ctx.lineWidth=1.4;ctx.stroke();}ctx.restore();}
         } else {
           ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.strokeStyle=shot.kind==="sniper"?`rgba(245,255,220,${alpha})`:TOWERS[shot.kind].color;ctx.globalAlpha=alpha;ctx.lineWidth=shot.kind==="sniper"?1.4:2;ctx.shadowColor=TOWERS[shot.kind].color;ctx.shadowBlur=shot.kind==="sniper"?10:3;ctx.stroke();ctx.shadowBlur=0;ctx.globalAlpha=1;
         }
@@ -493,7 +496,7 @@ export default function Game() {
           tower.cooldown-=dt;
           const tpos={x:tower.x,y:tower.y};const data=TOWERS[tower.kind];const levelScale=1+(tower.level-1)*.35;
           if(tower.kind==="arc"){
-            tower.angle=0;tower.targetId=undefined;if(tower.cooldown>0)continue;
+            tower.angle=0;tower.targetId=undefined;tower.flameTo=undefined;if(tower.cooldown>0)continue;
             const caught=s.enemies.filter(enemy=>{const p=pointOnPath(s.path,enemy.progress);return Math.hypot(p.x-tpos.x,p.y-tpos.y)<=data.range;});
             if(!caught.length)continue;
             for(const enemy of caught)enemy.hp-=data.damage*.72*levelScale*MULTIPLIER.arc[enemy.kind];
@@ -501,15 +504,15 @@ export default function Game() {
           }
           let target:Enemy|undefined; let bestProgress=-1;
           for(const enemy of s.enemies){const ep=pointOnPath(s.path,enemy.progress);if(Math.hypot(ep.x-tpos.x,ep.y-tpos.y)<=TOWERS[tower.kind].range && enemy.progress>bestProgress){target=enemy;bestProgress=enemy.progress;}}
-          if(!target){tower.targetId=undefined;continue;}
+          if(!target){tower.targetId=undefined;tower.flameTo=undefined;continue;}
           tower.targetId=target.id;const ep=pointOnPath(s.path,target.progress);const desiredAngle=Math.atan2(ep.y-tower.y,ep.x-tower.x)+Math.PI/2;const turnSpeed=tower.kind==="sniper"?2.4:5.8;tower.angle=turnTowards(tower.angle,desiredAngle,turnSpeed*dt);
-          const aimError=Math.abs(Math.atan2(Math.sin(desiredAngle-tower.angle),Math.cos(desiredAngle-tower.angle)));if(tower.cooldown>0||aimError>.26)continue;
+          const aimError=Math.abs(Math.atan2(Math.sin(desiredAngle-tower.angle),Math.cos(desiredAngle-tower.angle)));tower.flameTo=tower.kind==="flame"&&aimError<.32?ep:undefined;if(tower.cooldown>0||aimError>.26)continue;
           target.hp-=data.damage*levelScale*MULTIPLIER[tower.kind][target.kind];
           if(tower.kind==="cryo")target.slowUntil=s.time+1.8;
           if(tower.kind==="flame"){
             for(const enemy of s.enemies){const p=pointOnPath(s.path,enemy.progress);if(Math.hypot(p.x-ep.x,p.y-ep.y)<=.62){if(enemy!==target)enemy.hp-=3*levelScale;enemy.burnUntil=Math.max(enemy.burnUntil,s.time+1.45);if(enemy.burnTick<=s.time)enemy.burnTick=s.time+.2;}}
           }
-          const shotLife=tower.kind==="flame"?.3:tower.kind==="sniper"?.22:.16;s.shots.push({id:s.nextId++,from:tpos,to:ep,kind:tower.kind,life:shotLife,maxLife:shotLife});
+          if(tower.kind!=="flame"){const shotLife=tower.kind==="sniper"?.22:.16;s.shots.push({id:s.nextId++,from:tpos,to:ep,kind:tower.kind,life:shotLife,maxLife:shotLife});}
           tower.cooldown=data.rate;
         }
         s.shots.forEach(x=>x.life-=dt);s.shots=s.shots.filter(x=>x.life>0);
