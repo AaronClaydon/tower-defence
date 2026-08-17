@@ -20,6 +20,7 @@ type Tower = {
   angle: number;
   targetId?: number;
   flameTo?: Point;
+  cryoUntil?: number;
 };
 
 type Enemy = {
@@ -59,7 +60,7 @@ const TAU = Math.PI * 2;
 const TOWERS: Record<TowerKind, { name: string; short: string; cost: number; damage: number; range: number; rate: number; color: string; note: string }> = {
   kinetic: { name: "Ballistic", short: "BAL", cost: 65, damage: 18, range: 2.65, rate: 0.55, color: "#f4c95d", note: "Reliable · shreds runners" },
   flame: { name: "Incinerator", short: "FLM", cost: 90, damage: 8, range: 2.15, rate: 0.35, color: "#ff7657", note: "Ignites groups · lingering burn" },
-  cryo: { name: "Cryo pulse", short: "CRY", cost: 85, damage: 7, range: 2.2, rate: 0.75, color: "#aab7ff", note: "Slows anything it hits" },
+  cryo: { name: "Cryo pulse", short: "CRY", cost: 85, damage: 7, range: 2.2, rate: 0.75, color: "#aab7ff", note: "Radial freeze · slows groups" },
   arc: { name: "Arc coil", short: "ARC", cost: 110, damage: 30, range: 2.35, rate: 1.0, color: "#6de5ff", note: "Radial pulse · anti-armour" },
   sniper: { name: "Longshot", short: "SNP", cost: 150, damage: 95, range: 5.4, rate: 1.8, color: "#d8e2b0", note: "Extreme range · heavy single hit" },
 };
@@ -418,9 +419,14 @@ export default function Game() {
         runner: [105, 570, 225, 310], trooper: [420, 550, 275, 340], drone: [715, 555, 345, 335], tank: [1135, 450, 320, 535],
       };
       for (const tower of stateRef.current.towers) {
+        if(tower.kind!=="cryo"||!tower.cryoUntil||tower.cryoUntil<=stateRef.current.time)continue;
+        const p=toPx(tower),radius=TOWERS.cryo.range*cell*.62,remaining=tower.cryoUntil-stateRef.current.time,alpha=Math.min(1,remaining/.35);
+        ctx.save();const frost=ctx.createRadialGradient(p.x,p.y,cell*.12,p.x,p.y,radius);frost.addColorStop(0,`rgba(228,252,255,${.48*alpha})`);frost.addColorStop(.62,`rgba(168,226,255,${.34*alpha})`);frost.addColorStop(1,"rgba(151,217,255,0)");ctx.beginPath();for(let i=0;i<24;i++){const angle=i/24*TAU,r=radius*(.84+.1*Math.sin(tower.id*2.7+i*4.3));const x=p.x+Math.cos(angle)*r,y=p.y+Math.sin(angle)*r;if(i)ctx.lineTo(x,y);else ctx.moveTo(x,y);}ctx.closePath();ctx.fillStyle=frost;ctx.fill();ctx.strokeStyle=`rgba(224,250,255,${.5*alpha})`;ctx.lineWidth=2;ctx.stroke();for(let i=0;i<18;i++){const angle=i/18*TAU+tower.id*.61,r=radius*(.18+(i%6)*.12),x=p.x+Math.cos(angle)*r,y=p.y+Math.sin(angle)*r;ctx.beginPath();ctx.moveTo(x-cell*.07,y);ctx.lineTo(x+cell*.07,y);ctx.moveTo(x,y-cell*.07);ctx.lineTo(x,y+cell*.07);ctx.strokeStyle=`rgba(244,254,255,${(.32+(i%3)*.12)*alpha})`;ctx.lineWidth=1.3;ctx.stroke();}ctx.restore();
+      }
+      for (const tower of stateRef.current.towers) {
         const p = toPx(tower); const data = TOWERS[tower.kind];
         ctx.beginPath(); ctx.ellipse(p.x, p.y + cell * .28, cell * .43, cell * .18, 0, 0, TAU); ctx.fillStyle = "rgba(3,7,8,.45)"; ctx.fill();
-        ctx.save(); ctx.translate(p.x, p.y); if (tower.kind !== "arc") ctx.rotate(tower.angle);
+        ctx.save(); ctx.translate(p.x, p.y); if (tower.kind !== "arc" && tower.kind !== "cryo") ctx.rotate(tower.angle);
         const crop = towerCrop[tower.kind];
         if (tower.kind === "sniper" && sniperArt) {
           ctx.drawImage(sniperArt, -cell * .55, -cell * 1.05, cell * 1.1, cell * 1.42);
@@ -474,6 +480,8 @@ export default function Game() {
         const a=toPx(shot.from), b=toPx(shot.to); const alpha = Math.max(0, shot.life / shot.maxLife);
         if (shot.kind === "arc") {
           if(shot.field){const pulse=1-alpha,radius=(shot.radius??1)*cell,outer=radius*(.72+.28*pulse);ctx.save();ctx.globalCompositeOperation="lighter";const field=ctx.createRadialGradient(b.x,b.y,0,b.x,b.y,outer);field.addColorStop(0,`rgba(215,250,255,${alpha*.24})`);field.addColorStop(.62,`rgba(92,214,255,${alpha*.12})`);field.addColorStop(1,"rgba(65,180,255,0)");ctx.beginPath();ctx.arc(b.x,b.y,outer,0,TAU);ctx.fillStyle=field;ctx.fill();ctx.shadowColor="#6de5ff";ctx.shadowBlur=12;for(let ring=0;ring<3;ring++){ctx.beginPath();ctx.arc(b.x,b.y,radius*(.22+ring*.28+pulse*.14),0,TAU);ctx.strokeStyle=`rgba(${ring===1?220:109},${ring===1?250:229},255,${alpha*(.72-ring*.14)})`;ctx.lineWidth=ring===2?2.5:1.5;ctx.stroke();}for(let i=0;i<12;i++){const angle=i/12*TAU+shot.id*.37,inner=radius*(.3+(i%3)*.13),spark=radius*(.08+.03*(i%2)),flicker=.45+.25*Math.sin(stateRef.current.time*18+i*2.1);ctx.beginPath();ctx.arc(b.x+Math.cos(angle)*inner,b.y+Math.sin(angle)*inner,spark,angle-.18,angle+.18);ctx.strokeStyle=`rgba(205,248,255,${alpha*flicker})`;ctx.lineWidth=1.4;ctx.stroke();}ctx.restore();}
+        } else if (shot.kind === "cryo" && shot.field) {
+          const pulse=1-alpha,radius=(shot.radius??1)*cell,outer=radius*(.28+.72*pulse);ctx.save();ctx.globalCompositeOperation="lighter";ctx.beginPath();ctx.arc(b.x,b.y,outer,0,TAU);ctx.strokeStyle=`rgba(225,250,255,${alpha*.86})`;ctx.lineWidth=cell*.08;ctx.shadowColor="#bcecff";ctx.shadowBlur=14;ctx.stroke();for(let i=0;i<16;i++){const angle=i/16*TAU+shot.id*.29,r=radius*(.22+(i%4)*.18)*pulse,x=b.x+Math.cos(angle)*r,y=b.y+Math.sin(angle)*r,size=cell*(.055+.025*(i%3));ctx.beginPath();ctx.moveTo(x-size,y);ctx.lineTo(x+size,y);ctx.moveTo(x,y-size);ctx.lineTo(x,y+size);ctx.strokeStyle=`rgba(239,253,255,${alpha*(.55+(i%2)*.25)})`;ctx.lineWidth=1.5;ctx.stroke();}ctx.restore();
         } else {
           ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.strokeStyle=shot.kind==="sniper"?`rgba(245,255,220,${alpha})`:TOWERS[shot.kind].color;ctx.globalAlpha=alpha;ctx.lineWidth=shot.kind==="sniper"?1.4:2;ctx.shadowColor=TOWERS[shot.kind].color;ctx.shadowBlur=shot.kind==="sniper"?10:3;ctx.stroke();ctx.shadowBlur=0;ctx.globalAlpha=1;
         }
@@ -495,12 +503,13 @@ export default function Game() {
         for(const tower of s.towers){
           tower.cooldown-=dt;
           const tpos={x:tower.x,y:tower.y};const data=TOWERS[tower.kind];const levelScale=1+(tower.level-1)*.35;
-          if(tower.kind==="arc"){
+          if(tower.kind==="arc"||tower.kind==="cryo"){
             tower.angle=0;tower.targetId=undefined;tower.flameTo=undefined;if(tower.cooldown>0)continue;
             const caught=s.enemies.filter(enemy=>{const p=pointOnPath(s.path,enemy.progress);return Math.hypot(p.x-tpos.x,p.y-tpos.y)<=data.range;});
             if(!caught.length)continue;
-            for(const enemy of caught)enemy.hp-=data.damage*.72*levelScale*MULTIPLIER.arc[enemy.kind];
-            const pulseLife=.52;s.shots.push({id:s.nextId++,from:tpos,to:tpos,kind:"arc",life:pulseLife,maxLife:pulseLife,field:true,radius:data.range});tower.cooldown=data.rate;continue;
+            if(tower.kind==="arc"){for(const enemy of caught)enemy.hp-=data.damage*.72*levelScale*MULTIPLIER.arc[enemy.kind];}
+            else{for(const enemy of caught){enemy.hp-=data.damage*levelScale*MULTIPLIER.cryo[enemy.kind];enemy.slowUntil=Math.max(enemy.slowUntil,s.time+1.8);}tower.cryoUntil=s.time+1.35;}
+            const pulseLife=tower.kind==="arc"?.52:.62;s.shots.push({id:s.nextId++,from:tpos,to:tpos,kind:tower.kind,life:pulseLife,maxLife:pulseLife,field:true,radius:data.range});tower.cooldown=data.rate;continue;
           }
           let target:Enemy|undefined; let bestProgress=-1;
           for(const enemy of s.enemies){const ep=pointOnPath(s.path,enemy.progress);if(Math.hypot(ep.x-tpos.x,ep.y-tpos.y)<=TOWERS[tower.kind].range && enemy.progress>bestProgress){target=enemy;bestProgress=enemy.progress;}}
@@ -508,7 +517,6 @@ export default function Game() {
           tower.targetId=target.id;const ep=pointOnPath(s.path,target.progress);const desiredAngle=Math.atan2(ep.y-tower.y,ep.x-tower.x)+Math.PI/2;const turnSpeed=tower.kind==="sniper"?2.4:5.8;tower.angle=turnTowards(tower.angle,desiredAngle,turnSpeed*dt);
           const aimError=Math.abs(Math.atan2(Math.sin(desiredAngle-tower.angle),Math.cos(desiredAngle-tower.angle)));tower.flameTo=tower.kind==="flame"&&aimError<.32?ep:undefined;if(tower.cooldown>0||aimError>.26)continue;
           target.hp-=data.damage*levelScale*MULTIPLIER[tower.kind][target.kind];
-          if(tower.kind==="cryo")target.slowUntil=s.time+1.8;
           if(tower.kind==="flame"){
             for(const enemy of s.enemies){const p=pointOnPath(s.path,enemy.progress);if(Math.hypot(p.x-ep.x,p.y-ep.y)<=.62){if(enemy!==target)enemy.hp-=3*levelScale;enemy.burnUntil=Math.max(enemy.burnUntil,s.time+1.45);if(enemy.burnTick<=s.time)enemy.burnTick=s.time+.2;}}
           }
