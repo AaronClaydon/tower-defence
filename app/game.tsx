@@ -264,9 +264,9 @@ export default function Game() {
     const units = new Image();
     const terrain = new Image();
     const sniper = new Image();
-    units.src = "/game-units.png";
-    terrain.src = "/game-terrain.png";
-    sniper.src = "/game-sniper.png";
+    units.src = "/game-units-cartoon.png";
+    terrain.src = "/game-terrain-cartoon.png";
+    sniper.src = "/game-sniper-cartoon.png";
     units.onload = () => { artworkRef.current.units = units; };
     terrain.onload = () => { artworkRef.current.terrain = terrain; };
     sniper.onload = () => { artworkRef.current.sniper = sniper; };
@@ -332,7 +332,7 @@ export default function Game() {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       const w = rect.width, h = rect.height, cell = Math.min(w / COLS, h / ROWS);
       const ox = (w - COLS * cell) / 2, oy = (h - ROWS * cell) / 2;
-      const palette = config.biome === "desert" ? ["#3d2d20", "#946c42", "#b58b58"] : config.biome === "tundra" ? ["#24333a", "#61777b", "#91a4a3"] : ["#1c3024", "#635940", "#8b8060"];
+      const palette = config.biome === "desert" ? ["#efa84b", "#c9773d", "#ffd074"] : config.biome === "tundra" ? ["#c7efff", "#72b9dc", "#e7faff"] : ["#75c94f", "#b98552", "#f1d19a"];
       ctx.clearRect(0, 0, w, h); ctx.fillStyle = palette[0]; ctx.fillRect(0, 0, w, h);
       const terrain = artworkRef.current.terrain;
       if (terrain) {
@@ -343,7 +343,7 @@ export default function Game() {
         const sourceY = hashSeed(config.seed) % Math.max(1, Math.floor(availableY));
         ctx.drawImage(terrain, biomeIndex * sourceWidth, sourceY, sourceWidth, sourceHeight, 0, 0, w, h);
         const shade = ctx.createLinearGradient(0, 0, 0, h);
-        shade.addColorStop(0, "rgba(7,13,14,.08)"); shade.addColorStop(1, "rgba(7,13,14,.26)");
+        shade.addColorStop(0, "rgba(255,255,255,.04)"); shade.addColorStop(1, "rgba(38,51,76,.12)");
         ctx.fillStyle = shade; ctx.fillRect(0, 0, w, h);
       } else {
         for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
@@ -354,10 +354,10 @@ export default function Game() {
       const path = stateRef.current.path;
       ctx.lineJoin = "round"; ctx.lineCap = "round";
       ctx.beginPath(); path.forEach((p, i) => { const px = ox + (p.x + 0.5) * cell, py = oy + (p.y + 0.5) * cell; if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py); });
-      ctx.strokeStyle = "rgba(6,10,11,.52)"; ctx.lineWidth = cell * 1.02; ctx.stroke();
+      ctx.strokeStyle = "rgba(35,48,72,.86)"; ctx.lineWidth = cell * 1.04; ctx.stroke();
       ctx.strokeStyle = palette[1]; ctx.lineWidth = cell * .82; ctx.stroke();
       ctx.strokeStyle = palette[2]; ctx.lineWidth = cell * .58; ctx.stroke();
-      ctx.setLineDash([cell * .13, cell * .32]); ctx.strokeStyle = "rgba(244,230,188,.27)"; ctx.lineWidth = 2; ctx.stroke(); ctx.setLineDash([]);
+      ctx.setLineDash([cell * .15, cell * .3]); ctx.strokeStyle = "rgba(255,250,220,.64)"; ctx.lineWidth = Math.max(2,cell*.045); ctx.stroke(); ctx.setLineDash([]);
 
       const toPx = (p: Point) => ({ x: ox + (p.x + .5) * cell, y: oy + (p.y + .5) * cell });
       ctx.strokeStyle = "rgba(222,240,225,.12)"; ctx.lineWidth = 1; ctx.strokeRect(ox + .5, oy + .5, COLS * cell - 1, ROWS * cell - 1);
@@ -475,8 +475,8 @@ export default function Game() {
           ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.strokeStyle=shot.kind==="sniper"?`rgba(245,255,220,${alpha})`:TOWERS[shot.kind].color;ctx.globalAlpha=alpha;ctx.lineWidth=shot.kind==="sniper"?1.4:2;ctx.shadowColor=TOWERS[shot.kind].color;ctx.shadowBlur=shot.kind==="sniper"?10:3;ctx.stroke();ctx.shadowBlur=0;ctx.globalAlpha=1;
         }
       }
-      const vignette=ctx.createRadialGradient(w*.5,h*.48,Math.min(w,h)*.18,w*.5,h*.48,Math.max(w,h)*.72);vignette.addColorStop(0,"rgba(4,8,9,0)");vignette.addColorStop(1,"rgba(4,8,9,.42)");ctx.fillStyle=vignette;ctx.fillRect(0,0,w,h);
-      if (!started) { ctx.fillStyle="rgba(7,11,13,.58)";ctx.fillRect(0,0,w,h); }
+      const vignette=ctx.createRadialGradient(w*.5,h*.48,Math.min(w,h)*.18,w*.5,h*.48,Math.max(w,h)*.72);vignette.addColorStop(0,"rgba(38,51,79,0)");vignette.addColorStop(1,"rgba(38,51,79,.18)");ctx.fillStyle=vignette;ctx.fillRect(0,0,w,h);
+      if (!started) { ctx.fillStyle="rgba(38,51,79,.28)";ctx.fillRect(0,0,w,h); }
     };
 
     const tick = (now: number) => {
